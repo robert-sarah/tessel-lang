@@ -28,11 +28,15 @@ jobs:
 
       - name: Build frontend
         working-directory: frontend
-        run: dune build @default
+        run: |
+          eval "$(opam env)"
+          dune build @default
 
       - name: Frontend unit tests
         working-directory: frontend
-        run: dune runtest
+        run: |
+          eval "$(opam env)"
+          dune runtest
 
       - name: Build backend
         working-directory: backend
