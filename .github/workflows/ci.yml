@@ -21,7 +21,10 @@ jobs:
         uses: ocaml/setup-ocaml@v3
         with:
           ocaml-compiler: 5.3.0
-          opam-packages: menhir sedlex
+          opam-packages: |
+            dune
+            menhir
+            sedlex
 
       - name: Build frontend
         working-directory: frontend
