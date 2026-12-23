@@ -1,0 +1,16 @@
+// E-SCHED-001 : schedule qui cible un kernel inexistant
+kernel ok_kernel(img: borrow Tensor<u8, [H, W]>) -> owned Tensor<u8, [H, W]>
+where H, W : Nat
+{
+    out[i, j] = img[i, j]
+}
+
+schedule ghost = CPU {
+    tile: (8, 8)
+    order: row_major
+    target: CPU
+}
+
+fn main() ! {IO} {
+    println("x")
+}

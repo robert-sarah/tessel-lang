@@ -1,0 +1,65 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Docs — Tessel</title>
+<style>
+:root{--bg:#0d1117;--fg:#e6edf3;--muted:#8b949e;--acc:#58a6ff;--card:#161b22;--line:#21262d}
+*{box-sizing:border-box}body{margin:0;font-family:system-ui,-apple-system,sans-serif;background:var(--bg);color:var(--fg);line-height:1.6}
+header{padding:clamp(1.5rem,4vw,3rem);border-bottom:1px solid var(--line)}
+header h1{font-size:clamp(1.8rem,6vw,3rem);margin:0 0 .3rem}
+header p{color:var(--muted);max-width:60ch;margin:.2rem 0}
+nav{display:flex;flex-wrap:wrap;gap:.5rem;padding:.8rem clamp(1rem,3vw,2rem);border-bottom:1px solid var(--line);position:sticky;top:0;background:var(--bg)}
+nav a{color:var(--acc);text-decoration:none;padding:.2rem .6rem;border-radius:6px;background:var(--card)}
+main{max-width:900px;margin:0 auto;padding:clamp(1rem,3vw,2rem)}
+h2{font-size:clamp(1.3rem,4vw,1.8rem);border-bottom:1px solid var(--line);padding-bottom:.3rem;margin-top:2rem}
+pre{background:var(--card);border:1px solid var(--line);border-radius:8px;padding:1rem;overflow-x:auto;font-size:.9rem}
+code{font-family:ui-monospace,Menlo,Consolas,monospace}
+.card{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:1rem 1.2rem;margin:1rem 0}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:1rem}
+a{color:var(--acc)}
+.muted{color:var(--muted)}
+table{width:100%;border-collapse:collapse}
+td,th{border:1px solid var(--line);padding:.4rem .6rem;text-align:left}
+.tblwrap{overflow-x:auto}
+footer{border-top:1px solid var(--line);color:var(--muted);text-align:center;padding:1.5rem;margin-top:3rem}
+</style>
+</head>
+<body>
+<header><h1>Tessel</h1><p>Parallel compute is written like a loop. The compiler takes care of the rest — and proves that it's correct.</p></header>
+
+<h2>The 1.0 spec</h2>
+<p>Tessel 1.0 is <strong>frozen</strong>: no more breaking changes in 1.0.x. The full spec lives in the repository's <code>spec/</code> directory:</p>
+<div class="tblwrap"><table>
+<tr><th>Document</th><th>Content</th></tr>
+<tr><td>spec/tessel-1.0.md</td><td>The frozen spec: semantics, guarantees, error codes, forbidden changes</td></tr>
+<tr><td>spec/grammar.md</td><td>Full EBNF v1.0 (every parsed form)</td></tr>
+<tr><td>spec/ir.md</td><td>The .tir format ("0.2"): reference for every form</td></tr>
+<tr><td>spec/architecture.md</td><td>The actual pipeline: .tes → OCaml → .tir → Rust/inkwell → LLVM → binary</td></tr>
+<tr><td>spec/phase1..4.md</td><td>The four implemented phases, with criteria</td></tr>
+<tr><td>spec/effects.md · traits.md · modules.md · gpu.md</td><td>Algebraic effects, traits, modules, GPU</td></tr>
+<tr><td>spec/threads.md · async.md · wasm.md</td><td>Concurrency and targets (emulated async: documented)</td></tr>
+<tr><td>spec/macros.md · comptime.md · unsafe.md · tpm.md · abi.md · compat.md</td><td>Metaprogramming, C ABI, stability</td></tr>
+<tr><td>spec/stdlib.md</td><td>std modules (emulated http: documented)</td></tr>
+</table></div>
+<h2>The book</h2>
+<p>"Programming Tessel": 25 chapters in <code>docs/book/</code> — from installation to auto-scheduling, with tested examples.</p>
+<h2>The 4 reinforcements (Phase 5)</h2>
+<div class="card"><pre><code>tesselc explain examples/matmul.tes --why "vectorize: 8"
+# "AVX-256 supports 8 f32 per vector"
+
+kernel matmul(...) where M, K, N : Nat
+  Perf: >= 100 GFLOPS (CPU, x86_64, AVX2)
+
+let s = CPU.default() |> with_vectorize(16)
+
+tesselc build examples/matmul.tes --auto</code></pre></div>
+<p class="muted">Emulated behaviors, honestly documented: cooperative async (on threads), local tpm registry, emulated http, GPU limited to f32 ≤ 3D.</p>
+
+<nav><a href="index.html">Home</a><a href="docs.html">Docs</a><a href="examples.html">Examples</a><a href="download.html">Download</a></nav>
+<main>
+%s
+</main>
+<footer>Tessel 1.0 — frozen spec · matmul 1024² 1.8× vs naive C -O3 · SPIR-V / PTX / MSL / WASM</footer>
+</body></html>

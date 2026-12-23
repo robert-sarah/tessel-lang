@@ -1,0 +1,61 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Download — Tessel</title>
+<style>
+:root{--bg:#0d1117;--fg:#e6edf3;--muted:#8b949e;--acc:#58a6ff;--card:#161b22;--line:#21262d}
+*{box-sizing:border-box}body{margin:0;font-family:system-ui,-apple-system,sans-serif;background:var(--bg);color:var(--fg);line-height:1.6}
+header{padding:clamp(1.5rem,4vw,3rem);border-bottom:1px solid var(--line)}
+header h1{font-size:clamp(1.8rem,6vw,3rem);margin:0 0 .3rem}
+header p{color:var(--muted);max-width:60ch;margin:.2rem 0}
+nav{display:flex;flex-wrap:wrap;gap:.5rem;padding:.8rem clamp(1rem,3vw,2rem);border-bottom:1px solid var(--line);position:sticky;top:0;background:var(--bg)}
+nav a{color:var(--acc);text-decoration:none;padding:.2rem .6rem;border-radius:6px;background:var(--card)}
+main{max-width:900px;margin:0 auto;padding:clamp(1rem,3vw,2rem)}
+h2{font-size:clamp(1.3rem,4vw,1.8rem);border-bottom:1px solid var(--line);padding-bottom:.3rem;margin-top:2rem}
+pre{background:var(--card);border:1px solid var(--line);border-radius:8px;padding:1rem;overflow-x:auto;font-size:.9rem}
+code{font-family:ui-monospace,Menlo,Consolas,monospace}
+.card{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:1rem 1.2rem;margin:1rem 0}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:1rem}
+a{color:var(--acc)}
+.muted{color:var(--muted)}
+table{width:100%;border-collapse:collapse}
+td,th{border:1px solid var(--line);padding:.4rem .6rem;text-align:left}
+.tblwrap{overflow-x:auto}
+footer{border-top:1px solid var(--line);color:var(--muted);text-align:center;padding:1.5rem;margin-top:3rem}
+</style>
+</head>
+<body>
+<header><h1>Tessel</h1><p>Parallel compute is written like a loop. The compiler takes care of the rest — and proves that it's correct.</p></header>
+
+<h2>Get Tessel</h2>
+<div class="card"><pre><code># from source
+git clone &lt;repo&gt; tessel &amp;&amp; cd tessel
+cd frontend &amp;&amp; dune build
+cd ../backend &amp;&amp; cargo build --release
+cd ..
+python3 tools/tesselc build examples/matmul.tes -o build/matmul
+./build/matmul --bench</code></pre></div>
+<h2>Prerequisites</h2>
+<div class="tblwrap"><table>
+<tr><th>Tool</th><th>Role</th></tr>
+<tr><td>OCaml 5 + dune</td><td>frontend (menhir + sedlex)</td></tr>
+<tr><td>Rust stable + cargo</td><td>backend (inkwell / LLVM)</td></tr>
+<tr><td>LLVM 19 (llc, clang)</td><td>optimization + native linking</td></tr>
+<tr><td>Python 3.12</td><td>tesselc driver (repl, lsp, tpm, fmt)</td></tr>
+<tr><td>Node.js (optional)</td><td>testing the WASM outputs</td></tr>
+</table></div>
+<h2>Verify the installation</h2>
+<div class="card"><pre><code>./verify-tessel.sh        # full checklist Phases 1-5
+./e2e_phase4.sh           # 22/22 PASS
+./e2e_phase5.sh           # 23/23 PASS
+bash docs/demo-gpu.sh     # GPU demo: 1 kernel, 4 targets</code></pre></div>
+<p class="muted">TESSEL_TC points to the toolchain if LLVM is not on the PATH (see tools/tesselc).</p>
+
+<nav><a href="index.html">Home</a><a href="docs.html">Docs</a><a href="examples.html">Examples</a><a href="download.html">Download</a></nav>
+<main>
+%s
+</main>
+<footer>Tessel 1.0 — frozen spec · matmul 1024² 1.8× vs naive C -O3 · SPIR-V / PTX / MSL / WASM</footer>
+</body></html>

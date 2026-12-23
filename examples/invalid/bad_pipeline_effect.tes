@@ -1,0 +1,20 @@
+// E-PIPE-002: the pipeline synthesizes the Alloc effect (intermediate
+// buffers), but main does not declare it.
+kernel grayscale(
+    img: borrow Tensor<u8, [H, W, 3]>,
+) -> owned Tensor<f32, [H, W]>
+where H, W : Nat
+{
+    out[i, j] = (img[i, j, 0] as f32 + img[i, j, 1] as f32 + img[i, j, 2] as f32) / 3
+}
+
+pipeline edge_detect : Tensor<u8, [H, W, 3]> -> Tensor<f32, [H, W]>
+where H, W : Nat
+{
+    grayscale
+}
+
+fn main() ! {IO} {
+    let img = edge_detect()
+    println("ok")
+}

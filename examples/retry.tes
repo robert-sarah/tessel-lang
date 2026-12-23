@@ -1,0 +1,30 @@
+// Phase 3: handler with resume/abort
+effect Retry {
+    fn on_fail(attempt: u32, err: String) -> Result<(), String>
+}
+
+fn fetch_data() -> Result<String, String> ! {Retry} {
+    // 1st failure: the handler retries (resume(Ok(())))
+    Retry::on_fail(1, "timeout")
+    // 2nd failure: attempt >= 3 -> the handler gives up (abort(Err(err)))
+    Retry::on_fail(3, "timeout")
+}
+
+fn main() ! {IO} {
+    handle fetch_data() with {
+        Retry => fn(attempt, err, resume) {
+            if attempt < 3 {
+                println("retry " + attempt.to_string())
+                resume(Ok(()))
+            } else {
+                println("giving up")
+                abort(Err(err))
+            }
+        }
+    } in {
+        match fetch_data() {
+            Ok(data) => println("got data"),
+            Err(e) => println("error: " + e)
+        }
+    }
+}

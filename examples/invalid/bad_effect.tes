@@ -1,0 +1,5 @@
+// E-EFFECT-001: effect called but not declared
+fn main() ! {IO} {
+    let r = Net::get("http://example.test")
+    println("jamais atteint")
+}

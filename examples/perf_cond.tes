@@ -1,0 +1,10 @@
+// Phase 5 R2: conditional promise on cpu.has_avx2
+kernel matmul(
+    A: borrow Tensor<f32, [M, K]>,
+    B: borrow Tensor<f32, [K, N]>
+) -> owned Tensor<f32, [M, N]>
+where M, K, N : Nat
+  Perf: ≥ 170 GFLOPS (CPU, x86_64, AVX2) where has_avx2
+{
+    out[i, j] = sum(A[i, k] * B[k, j] for k in 0..K)
+}

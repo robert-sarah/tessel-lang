@@ -1,0 +1,25 @@
+(library
+ (name tesselc)
+ (libraries sedlex menhirLib)
+ (preprocess (pps tessel_ppx)))
+
+; Menhir parser : the back-end code requires type inference (the .mly
+; has no %type for all non-terminals), which triggered the
+; parser__mock mechanism of the (menhir) stanza and a CYCLE :
+;   parser__mock (inference of parser.mli)
+;     -> Phase3_lower (action ligne 123 : Phase3_lower.register_async)
+;     -> Resolve (closure all-deps)
+;     -> Parser.cmi ... which is precisely being inferred.
+; Fix : parser.mli (signature inferred once and for all) + parser.mli.reply
+; (raw `ocamlc -i` output of the mock, used as reply --infer-read-reply)
+; are STATIC files, and the (menhir) stanza is replaced by an
+; explicit (rule). If parser.mly changes : regenerate both files via
+;   menhir --infer-write-query mock.ml parser.mly
+;   ocamlc -i mock.ml > parser.mli.reply  (avec ast.ml + stub Phase3_lower)
+;   menhir --infer-read-reply parser.mli.reply --base p parser.mly
+;   cp p.mli parser.mli
+(rule
+ (targets parser.ml)
+ (deps parser.mly parser.mli parser.mli.reply)
+ (action
+  (bash "menhir --infer-read-reply parser.mli.reply --base parser__gen parser.mly && mv parser__gen.ml parser.ml && rm -f parser__gen.mli")))

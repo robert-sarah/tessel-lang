@@ -1,0 +1,8 @@
+// Module imported by bad_module.tes: one pub fn, one private fn.
+pub fn open_fn() -> i32 {
+    1
+}
+
+fn secret() -> i32 {
+    42
+}

@@ -1,0 +1,19 @@
+(test
+ (name lexer_test)
+ (libraries tesselc))
+
+(test
+ (name parser_test)
+ (libraries tesselc))
+
+(test
+ (name shape_test)
+ (libraries tesselc))
+
+(test
+ (name types_test)
+ (libraries tesselc))
+
+(test
+ (name emit_ir_test)
+ (libraries tesselc))

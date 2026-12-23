@@ -1,0 +1,5 @@
+// E-ASYNC-002: send with no declared channel
+fn main() ! {IO} {
+    send(42)
+    println("sent")
+}

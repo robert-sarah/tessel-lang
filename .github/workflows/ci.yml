@@ -1,0 +1,55 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install LLVM 19 + clang
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y llvm-19 clang-19 clang libpolly-19-dev zlib1g-dev
+          echo "/usr/lib/llvm-19/bin" >> "$GITHUB_PATH"
+
+      - name: Install OCaml 5.3 + dune
+        uses: ocaml/setup-ocaml@v3
+        with:
+          ocaml-compiler: 5.3.0
+          opam-packages: menhir sedlex
+
+      - name: Build frontend
+        working-directory: frontend
+        run: dune build @default
+
+      - name: Frontend unit tests
+        working-directory: frontend
+        run: dune runtest
+
+      - name: Build backend
+        working-directory: backend
+        env:
+          LLVM_SYS_191_PREFIX: /usr/lib/llvm-19
+          LLVM_LINK_SHARED: "1"
+        run: cargo build --release
+
+      - name: Backend tests (matmul/blur/gpu/stdlib/tensor)
+        working-directory: backend
+        env:
+          LLVM_SYS_191_PREFIX: /usr/lib/llvm-19
+          LLVM_LINK_SHARED: "1"
+        run: cargo test --release
+
+      - name: e2e phase 4 (threads, async, macros, comptime, unsafe, wasm)
+        run: ./e2e_phase4.sh
+
+      - name: e2e phase 5 (perf promises, auto schedules, tpm, lsp, repl)
+        run: ./e2e_phase5.sh
+
+      - name: WASM target tests (Node)
+        run: node tests/test_wasm.js

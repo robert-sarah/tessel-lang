@@ -1,0 +1,13 @@
+// E-SCHED-003: tile larger than the problem dimensions (16x16 kernel, 32x32 tile)
+kernel small(
+    A: borrow Tensor<f32, [16, 16]>,
+    B: borrow Tensor<f32, [16, 16]>
+) -> owned Tensor<f32, [16, 16]>
+{
+    out[i, j] = sum(A[i, k] * B[k, j] for k in 0..16)
+}
+
+schedule small = CPU {
+    tile: (32, 32)
+    order: row_major
+}

@@ -1,0 +1,9 @@
+// E-MACRO-001: wrong macro arity
+macro min(a, b) {
+    if a < b { a } else { b }
+}
+
+fn main() ! {IO} {
+    let m = min(10)
+    println(m.to_string())
+}

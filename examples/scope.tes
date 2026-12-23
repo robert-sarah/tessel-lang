@@ -1,0 +1,6 @@
+// Phase 4: mutation across scopes
+fn main() ! {IO} {
+    let mut n = 1
+    if n < 2 { n = 100 }
+    println("result: " + n.to_string())
+}

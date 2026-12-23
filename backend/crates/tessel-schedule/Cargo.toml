@@ -1,0 +1,8 @@
+[package]
+name = "tessel-schedule"
+version.workspace = true
+edition.workspace = true
+description = "Tessel tiling schedules Phase 1: tile, order, vectorize, parallelize, boundary"
+
+[dependencies]
+tessel-ir = { path = "../tessel-ir" }

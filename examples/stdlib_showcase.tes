@@ -1,0 +1,28 @@
+// Phase 5: stdlib runtime showcase — env, http, process, Instant.
+// The backend (crates/tessel-codegen/src/stdlib.rs) provides the LLVM IR
+// runtime helpers: getenv, socket gethostbyname (emulated response when
+// offline), getpid, clock_gettime (CLOCK_MONOTONIC).
+use std::env
+use std::net::http
+use std::process
+use std::time
+
+fn sumto(n: i32) -> i32 ! {Pure} {
+    if n < 1 { 0 } else { n + sumto(n - 1) }
+}
+
+fn main() ! {IO, env, http, process, Instant} {
+    let home = env::var("HOME")
+    println("env::var(HOME) = " + home)
+    let tz = env::var_or("TESSEL_TZ", "UTC")
+    println("env::var_or(TESSEL_TZ) = " + tz)
+    let rsp = http::get("http://localhost/x")
+    println("http::get -> " + rsp)
+    let pid = process::id()
+    println("process::id = " + pid.to_string())
+    let acc = sumto(1000)
+    let t = Instant::now()
+    let acc2 = Instant::elapsed_ms(t)
+    println("sum(1..1000) = " + acc.to_string())
+    println("Instant::elapsed_ms = " + acc2.to_string())
+}

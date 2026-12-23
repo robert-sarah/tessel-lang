@@ -1,0 +1,15 @@
+// Tessel Phase 2 — Result<T, E>, match exhaustif, interpolation {v}.
+fn divide(a: f32, b: f32) -> Result<f32, String> ! {} {
+    if b == 0.0 {
+        Err("division by zero")
+    } else {
+        Ok(a / b)
+    }
+}
+
+fn main() ! {IO} {
+    match divide(10.0, 2.0) {
+        Ok(v) => println("result: {v}"),
+        Err(e) => println("error: {e}"),
+    }
+}

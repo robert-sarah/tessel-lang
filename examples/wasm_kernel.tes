@@ -1,0 +1,24 @@
+// Phase 5: WASM target — tensorized add kernel (SIMD f32x4 on the backend)
+// + pure fns exported. The backend emits build/wasm_kernel.wasm when a fn
+// carries the Wasm effect (see crates/tessel-codegen/src/wasm.rs).
+kernel add(
+    a: borrow Tensor<f32, [N]>,
+    b: borrow Tensor<f32, [N]>,
+) -> owned Tensor<f32, [N]>
+where N : Nat
+{
+    out[i] = a[i] + b[i]
+}
+
+schedule add = CPU {
+    tile: (64)
+    boundary: clamp
+}
+
+fn fib(n: i32) -> i32 ! {Wasm} {
+    if n < 2 { n } else { fib(n - 1) + fib(n - 2) }
+}
+
+fn main() ! {IO} {
+    println("native fib(10) = " + fib(10).to_string())
+}

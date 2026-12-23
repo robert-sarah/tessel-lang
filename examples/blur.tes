@@ -1,0 +1,19 @@
+// Tessel Phase 1 — 3x3 blur (stencil) over an RGB u8 image
+// boundary: clamp handles the edges; the codegen specializes the interior.
+
+kernel blur(
+    img: borrow Tensor<u8, [H, W, 3]>,
+) -> owned Tensor<u8, [H, W, 3]>
+where H, W : Nat
+{
+    out[i, j, c] = (img[i-1, j, c] + img[i+1, j, c]
+                  + img[i, j-1, c] + img[i, j+1, c]) / 4
+}
+
+schedule blur = CPU {
+    tile: (32, 32)
+    order: row_major
+    vectorize: 8
+    parallelize: threads
+    boundary: clamp
+}

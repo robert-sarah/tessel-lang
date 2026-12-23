@@ -1,0 +1,8 @@
+// E-WASM-001 : fn wasm impure / types non scalaires
+fn exported(name: String) -> String ! {Wasm} {
+    name
+}
+
+fn main() ! {IO} {
+    println("never")
+}

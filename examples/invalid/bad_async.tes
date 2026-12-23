@@ -1,0 +1,5 @@
+// E-ASYNC-001 : await hors contexte asynchrone
+fn main() ! {IO} {
+    let r = await()
+    println("r: " + r.to_string())
+}

@@ -1,0 +1,7 @@
+// E-MATCH-001: non-exhaustive match — the Some(_)/None patterns are expected.
+fn main() ! {IO} {
+    let o = Some(42)
+    match o {
+        Some(v) => println("valeur : {v}"),
+    }
+}

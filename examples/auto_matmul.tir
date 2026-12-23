@@ -1,0 +1,21 @@
+(module tessel
+  (version "0.2")
+  (schedule matmul
+    (target CPU)
+    (tile 128)
+    (vectorize 16)
+    (parallelize threads)
+  )
+  (kernel matmul
+    (params
+      (A (borrow Tensor f32 [M K]))
+      (B (borrow Tensor f32 [K N])))
+    (where (M Nat) (K Nat) (N Nat))
+    (ret (owned Tensor f32 [M N]))
+    (effects)
+    (body
+      (out [i j]
+        (sum (* (A i k) (B k j)) (for k (0 K))))
+    )
+  )
+)

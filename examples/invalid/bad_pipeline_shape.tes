@@ -1,0 +1,25 @@
+// E-PIPE-001: the output of grayscale (Tensor<f32,[H,W]>) does not match
+// the input of blur3 (Tensor<u8,[H,W,3]>).
+kernel grayscale(
+    img: borrow Tensor<u8, [H, W, 3]>,
+) -> owned Tensor<f32, [H, W]>
+where H, W : Nat
+{
+    out[i, j] = (img[i, j, 0] as f32 + img[i, j, 1] as f32 + img[i, j, 2] as f32) / 3
+}
+
+kernel blur3(
+    img: borrow Tensor<u8, [H, W, 3]>,
+) -> owned Tensor<u8, [H, W, 3]>
+where H, W : Nat
+{
+    out[i, j, c] = (img[i-1, j, c] + img[i+1, j, c] + img[i, j-1, c] + img[i, j+1, c]) / 4
+}
+
+schedule blur3 = CPU { tile: (8, 8), order: row_major, boundary: clamp }
+
+pipeline edge_detect : Tensor<u8, [H, W, 3]> -> Tensor<u8, [H, W, 3]>
+where H, W : Nat
+{
+    grayscale |> blur3
+}

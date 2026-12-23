@@ -1,0 +1,26 @@
+// Phase 3 : schedule GPU + gpu_blur
+kernel blur(
+    img: borrow Tensor<f32, [H, W, 3]>,
+) -> owned Tensor<f32, [H, W, 3]>
+where H, W : Nat
+{
+    out[i, j, c] = (img[i-1,j,c] + img[i+1,j,c]
+                  + img[i,j-1,c] + img[i,j+1,c]) / (4 as f32)
+}
+
+schedule blur = GPU {
+    tile: (32, 32)
+    shared: true
+    target: vulkan
+    boundary: clamp
+}
+
+pipeline smooth : Tensor<f32, [H, W, 3]> -> Tensor<f32, [H, W, 3]>
+where H, W : Nat
+{
+    blur
+}
+
+fn main() ! {IO, Alloc} {
+    println("gpu_blur : utilisez --test")
+}

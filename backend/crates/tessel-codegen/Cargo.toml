@@ -1,0 +1,10 @@
+[package]
+name = "tessel-codegen"
+version.workspace = true
+edition.workspace = true
+description = "Generates the LLVM IR via inkwell (kernels + schedules + harness)"
+
+[dependencies]
+inkwell = { version = "0.11", features = ["llvm19-1-force-dynamic"] }
+tessel-ir = { path = "../tessel-ir" }
+tessel-schedule = { path = "../tessel-schedule" }

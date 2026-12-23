@@ -1,0 +1,14 @@
+// E-COMPTIME-001: impure comptime fn + call of a non-comptime fn
+fn helper(n: i32) -> i32 {
+    n + 1
+}
+
+comptime fn bad(n: i32) -> i32 ! {IO} {
+    helper(n)
+}
+
+const BAD: i32 = comptime bad(1)
+
+fn main() ! {IO} {
+    println(BAD.to_string())
+}

@@ -1,0 +1,12 @@
+// E-TYPE-004: call with the wrong number of arguments
+kernel scale(x: borrow Tensor<f32, [N]>, f: f32) -> owned Tensor<f32, [N]>
+where N : Nat
+{
+    out[i] = x[i] * f
+}
+
+kernel bad_arity(x: borrow Tensor<f32, [N]>) -> owned Tensor<f32, [N]>
+where N : Nat
+{
+    out[i] = scale(x)[i]
+}

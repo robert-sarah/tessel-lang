@@ -1,0 +1,18 @@
+// E-EFFECT-003: handler for an effect never raised in the block
+effect Log {
+    fn log(msg: String) -> ()
+}
+
+fn pure_add(a: i32, b: i32) -> i32 {
+    a + b
+}
+
+fn main() ! {IO} {
+    handle pure_add(2, 3) with {
+        Log => fn(msg, resume) {
+            println("[LOG] " + msg)
+        }
+    } in {
+        pure_add(4, 5)
+    }
+}

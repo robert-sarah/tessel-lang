@@ -1,0 +1,9 @@
+// E-TYPE-005: return incompatible with the signature
+fn f() -> i32 {
+    return "bonjour"
+}
+
+fn main() ! {IO} {
+    let r = f()
+    println("r: " + r.to_string())
+}

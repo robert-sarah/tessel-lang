@@ -1,0 +1,28 @@
+// examples/http_server.tes — REAL version v1.3.1.
+// The originally requested version (http::Server::bind, |req| closures,
+// Response::ok, server.run()) does NOT exist in v1.3: no TCP server API,
+// no closures, no user-defined types. Closest equivalent: HTTP/1.1
+// keep-alive client with Result + `?` + match.
+use std::http
+use std::str
+
+fn fetch(url: String) -> Result<String, String> ! {IO, http, Alloc, str} {
+    let resp = http::get11(url)
+    let len = str::len(resp)
+    if len == 0 {
+        Err("empty response")
+    } else {
+        Ok(resp)
+    }
+}
+
+fn main() ! {IO, http, Alloc, str} {
+    match fetch("http://127.0.0.1:18101/un.txt") {
+        Ok(body) => println("response: {body}"),
+        Err(e) => println("error: {e}"),
+    }
+    match fetch("http://127.0.0.1:18101/deux.txt") {
+        Ok(body) => println("response: {body}"),
+        Err(e) => println("error: {e}"),
+    }
+}

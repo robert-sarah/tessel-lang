@@ -1,0 +1,19 @@
+// E-PIPE-003: pipeline stage without a tensor output type
+kernel score(
+    img: borrow Tensor<u8, [H, W]>
+) -> f32
+where H, W : Nat
+{
+    let z = 0.0
+}
+
+pipeline analyze : Tensor<u8, [H, W]> -> f32
+where H, W : Nat
+{
+    score
+}
+
+fn main() ! {IO} {
+    let r = analyze()
+    println("ok")
+}

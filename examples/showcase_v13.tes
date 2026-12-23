@@ -1,0 +1,16 @@
+// v1.3 showcase: extended canvas GUI (5x7 text, circle, stroke_rect),
+// HTTP/1.1, multi-parameter async coroutines.
+use std::canvas
+use std::fs
+
+fn main() ! {IO, FS, Alloc, canvas} {
+    let cv = canvas::new(40, 14)
+    canvas::fill(cv, 0)
+    canvas::stroke_rect(cv, 1, 1, 38, 12, 16711680)
+    canvas::text(cv, 3, 6, "TESSEL 1.3", 65280)
+    canvas::circle(cv, 30, 7, 4, 255)
+    canvas::render_ansi(cv)
+    canvas::render_html(cv, "/tmp/tessel_show13.html")
+    let e = fs::exists("/tmp/tessel_show13.html")
+    println(e.to_string())
+}

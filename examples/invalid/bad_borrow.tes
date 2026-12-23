@@ -1,0 +1,7 @@
+// E-OWN-003: two live mutable borrows on the same variable.
+fn main() ! {IO, Alloc} {
+    let mut x = 1
+    let a = &mut x
+    let b = &mut x
+    println("{a}")
+}

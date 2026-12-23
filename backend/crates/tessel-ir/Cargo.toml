@@ -1,0 +1,8 @@
+[package]
+name = "tessel-ir"
+version.workspace = true
+edition.workspace = true
+description = "Tessel typed internal IR: AST, .tir parser (name), types, canonical emission"
+
+[dependencies]
+nom = "7"

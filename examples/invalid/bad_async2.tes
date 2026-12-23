@@ -1,0 +1,9 @@
+// E-ASYNC-003: await inside a kernel (outside an async fn)
+kernel k(
+    x: borrow Tensor<f32, [N]>
+) -> owned Tensor<f32, [N]>
+where N : Nat
+{
+    let r = await()
+    out[i] = x[i] + 1.0
+}

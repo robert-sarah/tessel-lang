@@ -1,0 +1,2451 @@
+#!/usr/bin/env python3
+"""tesselc driver: build | check | ir | bench | explain | run | schedule | fmt
++ repl | lsp | doc | test | tpm.
+
+Phase 5: explain (+ --why/--json/--diff), build --auto/--auto-search/
+--auto-profile/--schedule-file/--perf-check, bench --perf-bench.
+
+Interactive tools:
+  - repl  : real evaluator (compiles + runs each top-level expression)
+  - lsp   : LSP JSON-RPC 2.0 server over stdio (real diagnostics via the
+            frontend, hover, completion, definition, formatting)
+  - fmt   : idempotent line/token-based formatter (fmt(fmt(x)) == fmt(x))
+  - tpm   : package manager with persistent JSON registry + Tessel.lock
+  - test  : runs e2e_phase4.sh + e2e_phase5.sh from the project root
+"""
+import hashlib, json as _json, math, os, re, shutil, subprocess, sys, tarfile, time
+
+TC = os.environ.get("TESSEL_TC", "/home/z/my-project/.toolchain")
+TC_TMP = "/tmp/my-project/.toolchain"
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+DRIVER = os.path.abspath(__file__)
+FRONTEND = os.path.join(ROOT, "frontend/_build/default/bin/main.exe")
+BUILD_DIR = os.path.join(ROOT, "build")
+
+
+def _first_existing(*paths):
+    for p in paths:
+        if p and os.path.exists(p):
+            return p
+    return None
+
+
+# manual override possible: TESSEL_FRONTEND=/path/to/main.exe
+FRONTEND = os.environ.get("TESSEL_FRONTEND") or _first_existing(
+    FRONTEND,
+    os.path.join(TC_TMP, "tessel-frontend/frontend/_build/default/bin/main.exe"),
+    os.path.join(TC_TMP, "frontend/_build/default/bin/main.exe"),
+    os.path.join(ROOT, "frontend/_build1/default/bin/main.exe"),
+    os.path.join(TC_TMP, "tessel-frontend/frontend/_build1/default/bin/main.exe"),
+) or FRONTEND
+BACKEND = _first_existing(
+    os.path.join(TC, "cargo-target/release/tesselc-backend"),
+    os.path.join(ROOT, "backend/target/release/tesselc-backend"),
+    os.path.join(ROOT, "backend/target/release/tessel-cli"),
+    os.path.join(TC_TMP, "cargo-target/release/tesselc-backend"),
+) or os.path.join(ROOT, "backend/target/release/tessel-cli")
+LLC = _first_existing(
+    os.path.join(TC, "root/usr/lib/llvm-19/bin/llc"),
+    os.path.join(TC, "root/usr/bin/llc-19"),
+    os.path.join(TC_TMP, "root/usr/lib/llvm-19/bin/llc"),
+    os.path.join(TC_TMP, "root/usr/bin/llc-19"),
+) or shutil.which("llc") or "llc"
+CLANG = _first_existing(
+    os.path.join(TC, "root/usr/lib/llvm-19/bin/clang"),
+    os.path.join(TC, "root/usr/bin/clang-19"),
+    os.path.join(TC_TMP, "root/usr/lib/llvm-19/bin/clang"),
+    os.path.join(TC_TMP, "root/usr/bin/clang-19"),
+) or shutil.which("clang") or "clang"
+
+
+def _toolchain_env():
+    env = dict(os.environ)
+    libdirs = []
+    bindirs = []
+    for root_tc in (TC, TC_TMP):
+        bindirs.append(os.path.join(root_tc, "root/usr/bin"))
+        bindirs.append(os.path.join(root_tc, "root/usr/lib/llvm-19/bin"))
+        bindirs.append(os.path.join(root_tc, "cargo/bin"))
+        libdirs.append(os.path.join(root_tc, "root/usr/lib/x86_64-linux-gnu"))
+        libdirs.append(os.path.join(root_tc, "root/usr/lib/llvm-19/lib"))
+        env.setdefault("OCAMLLIB", os.path.join(root_tc, "root/usr/lib/x86_64-linux-gnu/ocaml/5.3.0"))
+        env.setdefault("OCAMLPATH", os.path.join(root_tc, "root/usr/lib/x86_64-linux-gnu/ocaml/5.3.0"))
+        env.setdefault("LLVM_SYS_191_PREFIX", os.path.join(root_tc, "root/usr/lib/llvm-19"))
+        env.setdefault("RUSTUP_HOME", os.path.join(root_tc, "rustup"))
+        env.setdefault("CARGO_HOME", os.path.join(root_tc, "cargo"))
+    env["PATH"] = ":".join([d for d in bindirs if os.path.isdir(d)] + [env.get("PATH", "")])
+    env["LD_LIBRARY_PATH"] = ":".join(
+        [d for d in libdirs if os.path.isdir(d)] + [env.get("LD_LIBRARY_PATH", "")])
+    return env
+
+
+ENV = _toolchain_env()
+
+
+def run(cmd):
+    r = subprocess.run(cmd, shell=isinstance(cmd, str))
+    return r.returncode
+
+
+def _call(c):
+    try:
+        r = subprocess.run(c, env=ENV)
+    except FileNotFoundError as e:
+        sys.stderr.write("error[E-TOOL-001]: tool not found: %s\n"
+                         % (e.filename or (c[0] if isinstance(c, list) else c)))
+        return 127
+    return r.returncode
+
+
+def fe_run(tes_path, extra=()):
+    """frontend --check (or extra flags) with capture; returns (rc, output)."""
+    try:
+        r = subprocess.run([FRONTEND, tes_path] + list(extra),
+                           capture_output=True, text=True, env=ENV, timeout=60)
+    except FileNotFoundError:
+        return 1, ("error[E-TOOL-001]: frontend not found (%s) — "
+                   "build the frontend (make frontend) and try again" % FRONTEND)
+    except subprocess.TimeoutExpired:
+        return 1, "error[E-TIMEOUT]: the frontend did not respond (60s)"
+    return r.returncode, (r.stdout or "") + (r.stderr or "")
+
+
+def fe_check(tes_path):
+    return fe_run(tes_path, ["--check"])
+
+
+def compile_tes(tes_path, bin_path):
+    """compile a .tes into a native binary via the driver itself (absolute paths).
+
+    returns (rc, combined output)."""
+    os.makedirs(BUILD_DIR, exist_ok=True)
+    try:
+        r = subprocess.run([DRIVER, "build", os.path.abspath(tes_path), "-o", bin_path],
+                           capture_output=True, text=True, env=ENV, cwd=ROOT, timeout=300)
+    except subprocess.TimeoutExpired:
+        return 1, "error[E-TIMEOUT]: compilation > 300s"
+    return r.returncode, (r.stdout or "") + (r.stderr or "")
+
+
+# ---------------------------------------------------------------------------
+# Frontend diagnostics (shared by LSP / REPL)
+# ---------------------------------------------------------------------------
+
+DIAG_RE = re.compile(r"^(error|warning)\[([A-Z0-9-]+)\]\s*:\s*(.*)$")
+LOC_RE = re.compile(r"-->\s*(\S+):(\d+):(\d+)")
+
+
+def parse_diagnostics(text):
+    """parse `error[E-CODE-XXX]: msg` + `--> file:line:col` (positions 0-based)."""
+    diags = []
+    cur = None
+    for ln in text.splitlines():
+        m = DIAG_RE.match(ln.strip())
+        if m:
+            if cur:
+                diags.append(cur)
+            cur = {"severity": 1 if m.group(1) == "error" else 2,
+                   "code": m.group(2), "message": m.group(3).strip(),
+                   "line": 0, "col": 0}
+            continue
+        if cur is not None:
+            m2 = LOC_RE.search(ln)
+            if m2:
+                cur["line"] = max(0, int(m2.group(2)) - 1)
+                cur["col"] = max(0, int(m2.group(3)) - 1)
+    if cur:
+        diags.append(cur)
+    return diags
+
+
+# ---------------------------------------------------------------------------
+# Language: keywords + declarations (REPL / LSP)
+# ---------------------------------------------------------------------------
+
+TESSEL_KEYWORDS = [
+    "fn", "kernel", "schedule", "pipeline", "effect", "handle", "with", "match",
+    "if", "else", "for", "in", "while", "let", "return", "pub", "mod", "struct",
+    "trait", "impl", "use", "import", "as", "borrow", "owned", "mut", "where",
+    "true", "false", "unsafe", "comptime", "macro", "await", "spawn", "scoped",
+    "resume", "sum", "vec", "Tensor", "Vec", "String", "i8", "i16", "i32", "i64",
+    "u8", "u16", "u32", "u64", "usize", "f32", "f64", "bool", "char", "unit",
+    "Nat", "Pure", "IO", "Alloc",
+]
+
+DECL_RE = re.compile(
+    r"^\s*(?:pub\s+)?(fn|kernel|struct|trait|effect|macro|pipeline|schedule|mod)\s+"
+    r"([A-Za-z_][A-Za-z0-9_]*)")
+DECL_KINDS = ("fn", "kernel", "struct", "trait", "effect", "mod", "macro",
+              "pipeline", "schedule")
+
+
+def parse_declarations(text):
+    """top-level declarations of the document → [{kind,name,line,col,signature}]"""
+    decls = []
+    for i, ln in enumerate(text.split("\n")):
+        m = DECL_RE.match(ln)
+        if m:
+            name_start = m.start(2)
+            decls.append({"kind": m.group(1), "name": m.group(2), "line": i,
+                          "col": name_start, "signature": ln.strip()})
+    return decls
+
+
+# ---------------------------------------------------------------------------
+# fmt: line/token-based formatter, IDEMPOTENT
+# ---------------------------------------------------------------------------
+
+PLACEHOLDER = "\x00%d\x00"
+
+
+def _split_comment(line):
+    """splits code / // comment (a // inside a string stays code)"""
+    in_str = False
+    esc = False
+    for i, ch in enumerate(line):
+        if in_str:
+            if esc:
+                esc = False
+            elif ch == "\\":
+                esc = True
+            elif ch == '"':
+                in_str = False
+        elif ch == '"':
+            in_str = True
+        elif ch == "/" and line.startswith("//", i):
+            return line[:i], line[i:]
+    return line, ""
+
+
+def _normalize_code(code):
+    if not code.strip():
+        return ""
+    stash = []
+
+    def _stash(m):
+        stash.append(m.group(0))
+        return PLACEHOLDER % (len(stash) - 1)
+
+    # 1. protect strings and chars
+    code = re.sub(r'"(?:[^"\\]|\\.)*"', _stash, code)
+    code = re.sub(r"'(?:[^'\\]|\\.)'", _stash, code)
+    # 2. protect multi-character operators
+    stash_ops = []
+    for op in ("->", "=>", "|>", "::", "==", "!=", "<=", ">=", ".."):
+        if op in code:
+            stash_ops.append(op)
+            code = code.replace(op, "\x01%d\x01" % (len(stash_ops) - 1))
+    # 3. whitespace
+    code = re.sub(r"\s+", " ", code)
+    code = re.sub(r"\s*,\s*", ", ", code)
+    code = re.sub(r"\s*:\s*", ": ", code)
+    code = re.sub(r"\s*=\s*", " = ", code)
+    code = re.sub(r"(?<=[\w\)\]])\s*([+\-*/])\s*(?=[\w\(])", r" \1 ", code)
+    code = re.sub(r"\s*!\s*(?=\{)", " ! ", code)
+    for kw in ("as", "in", "where", "with", "for", "handle", "match", "else",
+               "return", "let", "unsafe", "comptime", "borrow", "owned"):
+        code = re.sub(r"\s*\b%s\b\s*" % kw, " %s " % kw, code)
+    code = re.sub(r"\s+", " ", code).strip()
+    # 4. restore
+    for i, op in enumerate(reversed(stash_ops)):
+        code = code.replace("\x01%d\x01" % (len(stash_ops) - 1 - i), op)
+    for i, s in enumerate(stash):
+        code = code.replace(PLACEHOLDER % i, s)
+    return code
+
+
+def _normalize_comment(comment):
+    c = comment.rstrip()
+    if c.startswith("//") and len(c) > 2 and not c[2].isspace() and c[2] != "!":
+        c = "// " + c[2:]
+    return c
+
+
+FMT_DEFAULTS = {"indent_size": 4, "max_blank_lines": 1}
+
+
+def fmt_config(directory):
+    """reads .tesselfmt.json (indent_size, max_blank_lines) in directory,
+    else the defaults (4, 1)."""
+    cfg = dict(FMT_DEFAULTS)
+    if directory:
+        cand = os.path.join(directory, ".tesselfmt.json")
+        if os.path.exists(cand):
+            try:
+                with open(cand) as f:
+                    data = _json.load(f)
+                for k in cfg:
+                    if isinstance(data.get(k), int) and data[k] >= 0:
+                        cfg[k] = data[k]
+            except Exception:
+                pass
+    return cfg
+
+
+def cmd_fmt(args):
+    """fmt <file.tes> [--check] [--config[=path]] [-o dest]
+    --check: exit 0 if already formatted, else exit 1 + short diff (CI)."""
+    path = None
+    dest = None
+    check = False
+    cfg_path = None
+    i = 0
+    while i < len(args):
+        a = args[i]
+        if a == "--check":
+            check = True
+        elif a == "--config":
+            pass  # reads the file-directory .tesselfmt.json (default)
+        elif a.startswith("--config="):
+            cfg_path = a.split("=", 1)[1]
+        elif a == "-o" and i + 1 < len(args):
+            dest = args[i + 1]
+            i += 1
+        elif not a.startswith("-"):
+            path = a
+        i += 1
+    if path is None:
+        print("usage: tesselc fmt <file.tes> [--check] [--config[=<.tesselfmt.json>]] [-o dest]")
+        return 2
+    if not os.path.exists(path):
+        print("fmt: file not found: %s" % path)
+        return 2
+    if cfg_path:
+        cfg = dict(FMT_DEFAULTS)
+        if os.path.exists(cfg_path):
+            try:
+                with open(cfg_path) as f:
+                    data = _json.load(f)
+                for k in cfg:
+                    if isinstance(data.get(k), int) and data[k] >= 0:
+                        cfg[k] = data[k]
+            except Exception:
+                pass
+        else:
+            print("fmt: config not found: %s — using defaults" % cfg_path)
+    else:
+        cfg = fmt_config(os.path.dirname(os.path.abspath(path)) or ".")
+    with open(path) as f:
+        text = f.read()
+    formatted = fmt_text(text, cfg["indent_size"], cfg["max_blank_lines"])
+    if check:
+        if text == formatted:
+            print("ok: %s already formatted (indent_size=%d, max_blank_lines=%d)"
+                  % (path, cfg["indent_size"], cfg["max_blank_lines"]))
+            return 0
+        import difflib
+        diff = list(difflib.unified_diff(text.splitlines(), formatted.splitlines(),
+                                         "before", "after", lineterm=""))
+        print("\n".join(diff[:40]))
+        if len(diff) > 40:
+            print("  … (%d diff lines in total)" % len(diff))
+        print("fmt --check: %s NOT formatted" % path)
+        return 1
+    dest = dest or path
+    with open(dest, "w") as f:
+        f.write(formatted)
+    print("formatted ✔ (indent_size=%d, max_blank_lines=%d)"
+          % (cfg["indent_size"], cfg["max_blank_lines"]))
+    return 0
+
+
+def fmt_text(text, indent_size=4, max_blank_lines=1):
+    """formats a Tessel document: indent_size spaces, one statement per
+    line, normalized whitespace around operators/commas, reindentation of
+    { } / handle / match blocks, at most max_blank_lines consecutive
+    blank lines. Idempotent: fmt(fmt(x)) == fmt(x)."""
+    unit = " " * max(0, indent_size)
+    out_lines = []
+    indent = 0    # { } block depth
+    paren = 0     # unclosed parentheses (signature continuations)
+    blanks = 0    # consecutive blank lines already printed
+    for raw in text.replace("\t", unit).split("\n"):
+        code, comment = _split_comment(raw)
+        code = _normalize_code(code)
+        comment = _normalize_comment(comment)
+        s = code.strip()
+        if not s:
+            if comment.strip():
+                out_lines.append(unit * indent + comment)
+                blanks = 0
+                continue
+            if blanks < max_blank_lines:  # at most max_blank_lines consecutive blanks
+                out_lines.append("")
+                blanks += 1
+            continue
+        blanks = 0
+        line = s + (("  " + comment) if comment else "")
+        # leading closers: reduce the printed indentation
+        lead_brace = lead_paren = 0
+        w = line
+        while w and w[0] in "})":
+            if w[0] == "}":
+                lead_brace += 1
+            else:
+                lead_paren += 1
+            w = w[1:].lstrip()
+        bonus = 1 if (paren > 0 and lead_brace == 0 and lead_paren == 0) else 0
+        printed = max(0, indent - lead_brace + bonus)
+        out_lines.append(unit * printed + line)
+        # depths (the state counts ALL braces on the line)
+        opens, closes = line.count("{"), line.count("}")
+        indent = max(0, indent + opens - closes)
+        paren = max(0, paren + line.count("(") - line.count(")"))
+    return "\n".join(out_lines).rstrip("\n") + "\n"
+
+
+# ---------------------------------------------------------------------------
+# REPL
+# ---------------------------------------------------------------------------
+
+REPL_DIR = os.path.join(os.path.expanduser("~"), ".tessel")
+REPL_HISTORY = os.path.join(REPL_DIR, "history")
+REPL_BUF_TES = os.path.join(BUILD_DIR, "repl_buf.tes")
+REPL_EXPR_TES = os.path.join(BUILD_DIR, "repl_expr.tes")
+REPL_TYPE_TES = os.path.join(BUILD_DIR, "repl_type.tes")
+REPL_BIN = os.path.join(BUILD_DIR, "repl_bin")
+REPL_TYPES = ("i32", "f32", "i64", "f64", "u8", "usize", "bool", "String", "unit")
+DECL_START_RE = re.compile(
+    r"^\s*(?:pub\s+)?(fn|kernel|struct|trait|effect|mod|schedule|pipeline|macro|impl|let)\b")
+
+REPL_HELP = """Commands:
+  <expr>            evaluates the expression (e.g. 1 + 2 * 3) and prints the result
+  <declaration>     adds to the buffer (fn/kernel/effect/... ended by an empty line)
+  :check            typechecks the buffer via the frontend (--check)
+  :run              compiles the buffer (build/repl_buf.tes → build/repl_bin) and runs it
+  :type <expr>      shows the type inferred by the frontend
+  :shape <expr>     shows the inferred tensor shape (e.g. [M, N])
+  :effects <expr|fn> shows the detected effects (e.g. fn f ! {IO, LOG})
+  :load <f.tes>     adds the file's declarations to the buffer
+  :reset            clears the buffer
+  :buffer           shows the current buffer
+  :help             this help
+  :quit (Ctrl-D)    quit"""
+
+
+def _repl_program(prelude_lines, effects, body):
+    src = ""
+    if prelude_lines:
+        src += "\n".join(prelude_lines) + "\n"
+    src += "fn main() ! {%s} {\n    %s\n}\n" % (effects, body)
+    return src
+
+
+def _repl_lexical_type(expr):
+    """obvious type for pure literals (Tessel literals are
+    polymorphic, so the probe alone cannot disambiguate them)."""
+    e = expr.strip()
+    if e in ("true", "false"):
+        return "bool"
+    if e.startswith('"'):
+        return "String"
+    if re.fullmatch(r"[\d\s+\-*/()]+", e) and re.search(r"\d", e):
+        return "i32"
+    if re.fullmatch(r"[\d.\s+\-*/()]+", e) and "." in e:
+        return "f32"
+    return None
+
+
+def repl_infer_type(expr, prelude_lines):
+    """infers the type of an expression by querying the frontend.
+
+    returns (main_type, [all accepted types]) or (None, [])."""
+    prelude = ("\n".join(prelude_lines) + "\n") if prelude_lines else ""
+    matched = []
+    for t in REPL_TYPES:
+        for eff in ("Pure", "Alloc", "IO, Alloc"):
+            src = prelude + "fn __repl_probe() -> %s ! {%s} { %s }\n" % (t, eff, expr)
+            with open(REPL_TYPE_TES, "w") as f:
+                f.write(src)
+            rc, _ = fe_check(REPL_TYPE_TES)
+            if rc == 0:
+                matched.append(t)
+                break
+    lex = _repl_lexical_type(expr)
+    if lex:
+        return (lex, [lex] if lex in matched else (matched if matched else [lex]))
+    return (matched[0], matched) if matched else (None, [])
+
+
+def _repl_clean_build_output(out):
+    """removes driver build noise, keeps compiler errors."""
+    kept = []
+    for ln in out.splitlines():
+        if re.match(r"^\[\d/3\]", ln) or ln.startswith("\N{HEAVY CHECK MARK} built"):
+            continue
+        kept.append(ln)
+    return "\n".join(kept).strip()
+
+
+def repl_eval_expr(expr, prelude_lines):
+    """really compiles + runs a top-level expression."""
+    t, all_t = repl_infer_type(expr, prelude_lines)
+    prelude = ("\n".join(prelude_lines) + "\n") if prelude_lines else ""
+    if t == "unit":
+        body = expr
+    else:
+        body = "let __repl_v = %s\n    println(__repl_v.to_string())" % expr
+    last_out = ""
+    for eff in ("IO", "IO, Alloc"):
+        with open(REPL_EXPR_TES, "w") as f:
+            f.write(prelude + "fn main() ! {%s} {\n    %s\n}\n" % (eff, body))
+        rc, out = compile_tes(REPL_EXPR_TES, REPL_BIN)
+        last_out = out
+        if rc == 0:
+            try:
+                r = subprocess.run([REPL_BIN], capture_output=True, text=True,
+                                   env=ENV, timeout=30, cwd=ROOT)
+                if r.stdout:
+                    print(r.stdout, end="" if r.stdout.endswith("\n") else "\n")
+                if r.returncode != 0 and r.stderr:
+                    print(r.stderr.rstrip())
+                    print("[repl] the program exited with code %d" % r.returncode)
+                return
+            except subprocess.TimeoutExpired:
+                print("[repl] timeout: the expression took more than 30s")
+                return
+    cleaned = _repl_clean_build_output(last_out)
+    print(cleaned or "[repl] compilation error")
+    if t is not None and len(all_t) > 1:
+        print("[repl] note: polymorphic literal, also accepted as %s"
+              % ", ".join(x for x in all_t[1:]))
+
+
+# --- :shape: driver-side mini shape inference ------------------------------
+
+TENSOR_BIND_RE = re.compile(
+    r"(\w+)\s*:\s*(?:borrow\s+|owned\s+|mut\s+|&)?\s*"
+    r"Tensor<\s*([A-Za-z_][A-Za-z0-9_]*)\s*,\s*\[([^\]]*)\]\s*>")
+SHAPE_FUNCS = ("matmul", "transpose", "reshape")
+
+
+class _ShapeError(Exception):
+    pass
+
+
+def _tensor_decls_from_text(text):
+    """shapes known from the buffer: kernel params + annotated lets
+    `x: borrow Tensor<f32, [M, K]>` → ({name: [dims]}, {name: elem})"""
+    shapes, types = {}, {}
+    for m in TENSOR_BIND_RE.finditer(text):
+        dims = [d.strip() for d in m.group(3).split(",") if d.strip()]
+        shapes[m.group(1)] = dims
+        types[m.group(1)] = m.group(2)
+    return shapes, types
+
+
+def _shape_tokenize(e):
+    toks = []
+    i = 0
+    while i < len(e):
+        c = e[i]
+        if c.isspace():
+            i += 1
+        elif c.isalnum() or c == "_":
+            j = i
+            while j < len(e) and (e[j].isalnum() or e[j] == "_"):
+                j += 1
+            toks.append(e[i:j])
+            i = j
+        elif c in "*+-()[],":
+            toks.append(c)
+            i += 1
+        else:
+            raise _ShapeError("unsupported character: %r" % c)
+    return toks
+
+
+class _ShapeParser:
+    """expr := term (('+'|'-') term)* ; term := atom ('*' atom)* ;
+    atom := ident | fn(args) | number | '(' expr ')' | '[' dims ']'"""
+
+    def __init__(self, toks, shapes, types):
+        self.toks = toks
+        self.i = 0
+        self.shapes = shapes
+        self.types = types
+        self.elem = None
+
+    def peek(self):
+        return self.toks[self.i] if self.i < len(self.toks) else None
+
+    def next(self):
+        t = self.peek()
+        self.i += 1
+        return t
+
+    def parse(self):
+        v = self.expr()
+        if self.peek() is not None:
+            raise _ShapeError("invalid expression starting at %r" % self.peek())
+        return v
+
+    def expr(self):
+        v = self.term()
+        while self.peek() in ("+", "-"):
+            op = self.next()
+            v = _shape_binop(v, self.term(), op)
+        return v
+
+    def term(self):
+        v = self.atom()
+        while self.peek() == "*":
+            self.next()
+            v = _shape_binop(v, self.atom(), "*")
+        return v
+
+    def atom(self):
+        t = self.next()
+        if t is None:
+            raise _ShapeError("truncated expression")
+        if t == "(":
+            v = self.expr()
+            if self.next() != ")":
+                raise _ShapeError("')' expected")
+            return v
+        if t == "[":
+            dims = []
+            while self.peek() not in ("]", None):
+                tok = self.next()
+                if tok != ",":
+                    dims.append(tok)
+            self.next()
+            return (dims, None)
+        if re.fullmatch(r"\d+", t) or t in ("true", "false"):
+            return None                       # scalar
+        if t in SHAPE_FUNCS and self.peek() == "(":
+            self.next()
+            args = [self.expr()]
+            while self.peek() == ",":
+                self.next()
+                args.append(self.expr())
+            if self.next() != ")":
+                raise _ShapeError("')' expected")
+            return _shape_call(t, args)
+        if t in self.shapes:
+            e = self.types.get(t)
+            if e and self.elem is None:
+                self.elem = e
+            return (list(self.shapes[t]), e)
+        raise _ShapeError(
+            "unknown shape for %r (declare `let %s: Tensor<T, [dims]> = …` "
+            "in the buffer, or load a kernel that has it as a parameter)" % (t, t))
+
+
+def _shape_binop(a, b, op):
+    if a is None and b is None:
+        return None
+    if a is None:
+        return b
+    if b is None:
+        return a
+    (da, ea), (db, eb) = a, b
+    if op == "*":
+        if len(da) == 2 and len(db) == 2 and da[1] == db[0]:
+            return (da[:1] + db[1:], ea or eb)     # matmul
+        if da == db:
+            return (da, ea or eb)                  # element-wise
+        raise _ShapeError(
+            "incompatible shapes for '*': [%s] × [%s] (expected matmul "
+            "[M,K]×[K,N] or same shape for element-wise)"
+            % (", ".join(da), ", ".join(db)))
+    if da == db:
+        return (da, ea or eb)
+    raise _ShapeError("incompatible shapes for '%s': [%s] vs [%s]"
+                      % (op, ", ".join(da), ", ".join(db)))
+
+
+def _shape_call(fn, args):
+    if fn == "matmul":
+        if len(args) != 2 or not args[0] or not args[1]:
+            raise _ShapeError("matmul expects 2 tensors")
+        (a, ea), (b, eb) = args
+        if len(a) == 2 and len(b) == 2 and a[1] == b[0]:
+            return (a[:1] + b[1:], ea or eb)
+        raise _ShapeError("matmul: [%s] × [%s] — expected [M,K] × [K,N]"
+                          % (", ".join(a), ", ".join(b)))
+    if fn == "transpose":
+        if len(args) != 1 or not args[0]:
+            raise _ShapeError("transpose expects 1 tensor")
+        d, e = args[0]
+        if len(d) < 2:
+            return (d, e)
+        return (d[:-2] + [d[-1], d[-2]], e)
+    if fn == "reshape":
+        if len(args) != 2 or not args[0] or not args[1]:
+            raise _ShapeError("reshape expects (tensor, [dims])")
+        d, e = args[1]
+        if not d:
+            raise _ShapeError("reshape: empty new shape")
+        return (d, args[0][1] or e)
+    raise _ShapeError("unknown shape function: %s" % fn)
+
+
+def repl_shape(expr, buffer_text):
+    """→ (readable shape, None) or (None, failure reason)"""
+    try:
+        shapes, types = _tensor_decls_from_text(buffer_text)
+        p = _ShapeParser(_shape_tokenize(expr), shapes, types)
+        v = p.parse()
+    except _ShapeError as e:
+        return None, str(e)
+    except Exception as e:
+        return None, "unparseable expression (%s)" % e
+    if v is None:
+        return "scalar (non-tensor expression)", None
+    dims, elem = v
+    if elem is None:
+        elem = p.elem
+    return "[%s]%s" % (", ".join(dims), (" (Tensor<%s>)" % elem) if elem else ""), None
+
+
+# --- :effects: scan the body for print/IO/log/threads/handle ---------------
+
+EFFECT_PATTERNS = [
+    ("IO", r"\bprintln\b|\bprint\b|\bprintf\b|IO::|\bopen\b|\bread\b|\bwrite\b|fs\."),
+    ("LOG", r"\blog\b|Log::|::log\b|\bLOG\b"),
+    ("THREAD", r"thread::|\bspawn\b|\bscoped\b"),
+    ("ASYNC", r"\bawait\b|\basync\b"),
+    ("UNSAFE", r"\bunsafe\b"),
+    ("HANDLER", r"\bhandle\b"),
+]
+
+
+def repl_detect_effects(code):
+    return [name for name, pat in EFFECT_PATTERNS if re.search(pat, code)]
+
+
+def _repl_fn_block(text, fname):
+    lines = text.split("\n")
+    start = None
+    head = re.compile(r"^\s*(?:pub\s+)?fn\s+%s\b" % re.escape(fname))
+    for i, ln in enumerate(lines):
+        if head.match(ln):
+            start = i
+            break
+    if start is None:
+        return None
+    depth = 0
+    seen = False
+    body = []
+    for ln in lines[start:]:
+        body.append(ln)
+        depth += ln.count("{") - ln.count("}")
+        if "{" in ln:
+            seen = True
+        if seen and depth <= 0:
+            break
+    return "\n".join(body)
+
+
+def cmd_repl(args):
+    banner = "--no-banner" not in args
+    is_tty = False
+    try:
+        is_tty = sys.stdin.isatty()
+    except Exception:
+        pass
+    buf = []          # declaration accumulator
+    pending = None    # multi-line declaration in progress
+    histfile = REPL_HISTORY
+    try:
+        import readline, atexit
+        os.makedirs(REPL_DIR, exist_ok=True)
+        try:
+            readline.read_history_file(histfile)
+        except Exception:
+            pass
+        readline.set_history_length(1000)
+        atexit.register(lambda: (_os_makedirs(REPL_DIR), readline.write_history_file(histfile)))
+    except Exception:
+        pass
+    if banner:
+        print("Tessel REPL v1.0 — :help for commands, :quit to exit")
+        print("(a lone expression is evaluated; fn/effect/... declarations "
+              "go to the buffer, ended by an empty line)")
+    while True:
+        try:
+            if pending is not None:
+                prompt = "......> " if is_tty else ""
+            else:
+                prompt = "tessel> " if is_tty else ""
+            line = input(prompt)
+        except EOFError:
+            if banner:
+                print()
+            return 0
+        except KeyboardInterrupt:
+            print()
+            pending = None
+            continue
+        try:
+            if pending is not None:
+                if line.strip() == "":
+                    buf.extend(pending)
+                    print("[buffer] %d line(s) added — :check / :run" % len(pending))
+                    pending = None
+                else:
+                    pending.append(line)
+                continue
+            s = line.strip()
+            if s == "":
+                continue
+            if s.startswith(":"):
+                parts = s.split(None, 1)
+                cmd = parts[0].lower()
+                rest = parts[1].strip() if len(parts) > 1 else ""
+                if cmd in (":quit", ":q", ":exit", "exit"):
+                    return 0
+                elif cmd == ":reset":
+                    n = len(buf)
+                    buf = []
+                    print("[buffer] cleared (%d lines)" % n)
+                elif cmd == ":buffer":
+                    if not buf:
+                        print("[buffer] empty")
+                    else:
+                        print("\n".join(buf))
+                elif cmd == ":help":
+                    print(REPL_HELP)
+                elif cmd == ":check":
+                    if rest:  # :check <fichier.tes>
+                        if not os.path.exists(rest):
+                            print("[check] file not found: %s" % rest)
+                        else:
+                            rc, out = fe_check(rest)
+                            print(out.rstrip() if rc else "ok")
+                    elif not buf:
+                        print("[buffer] empty — nothing to check")
+                    else:
+                        os.makedirs(BUILD_DIR, exist_ok=True)
+                        with open(REPL_BUF_TES, "w") as f:
+                            f.write("\n".join(buf) + "\n")
+                        rc, out = fe_check(REPL_BUF_TES)
+                        print(out.rstrip() if rc else "ok (%d lines typechecked)" % len(buf))
+                elif cmd == ":run":
+                    if rest:
+                        rc, out = compile_tes(rest, REPL_BIN)
+                        if rc:
+                            print(_repl_clean_build_output(out))
+                        else:
+                            r = subprocess.run([REPL_BIN], capture_output=True, text=True,
+                                               env=ENV, timeout=120, cwd=ROOT)
+                            if r.stdout:
+                                print(r.stdout, end="")
+                            if r.stderr:
+                                print(r.stderr.rstrip())
+                            print("[run] exit %d" % r.returncode)
+                    elif not buf:
+                        print("[buffer] empty — :run or :run <f.tes>")
+                    else:
+                        os.makedirs(BUILD_DIR, exist_ok=True)
+                        text = "\n".join(buf)
+                        if not re.search(r"^\s*(?:pub\s+)?fn\s+main\b", text, re.M):
+                            text += "\nfn main() ! {IO} {\n}\n"
+                        with open(REPL_BUF_TES, "w") as f:
+                            f.write(text + "\n")
+                        rc, out = compile_tes(REPL_BUF_TES, REPL_BIN)
+                        if rc:
+                            print(_repl_clean_build_output(out))
+                        else:
+                            r = subprocess.run([REPL_BIN], capture_output=True, text=True,
+                                               env=ENV, timeout=120, cwd=ROOT)
+                            if r.stdout:
+                                print(r.stdout, end="")
+                            if r.stderr:
+                                print(r.stderr.rstrip())
+                            print("[run] exit %d" % r.returncode)
+                elif cmd == ":type":
+                    if not rest:
+                        print("usage: :type <expr>")
+                    else:
+                        prelude = [l for l in buf if not re.match(r"^\s*(?:pub\s+)?fn\s+main\b", l)]
+                        t, all_t = repl_infer_type(rest, prelude)
+                        if t is None:
+                            rc, out = fe_check(_repl_tmp_probe(rest, prelude))
+                            print(":type: cannot infer (non-primitive type or "
+                                  "invalid expression)")
+                            if out.strip():
+                                print(out.rstrip())
+                        else:
+                            print("type: %s" % t)
+                            if len(all_t) > 1:
+                                print("(polymorphic literal: also accepted as %s)"
+                                      % ", ".join(all_t[1:]))
+                elif cmd == ":shape":
+                    if not rest:
+                        print("usage: :shape <expr>")
+                    else:
+                        res, err = repl_shape(rest, "\n".join(buf))
+                        if err:
+                            print(":shape: inconclusive — %s" % err)
+                        else:
+                            print("shape: %s" % res)
+                elif cmd == ":effects":
+                    if not rest:
+                        print("usage: :effects <expr|fn>")
+                    else:
+                        text = "\n".join(buf)
+                        s = rest.strip()
+                        mfn = re.match(r"(?:pub\s+)?fn\s+(\w+)", s)
+                        label, block = None, None
+                        if mfn:
+                            label = "fn %s" % mfn.group(1)
+                            block = _repl_fn_block(text, mfn.group(1))
+                        elif re.fullmatch(r"\w+", s):
+                            block = _repl_fn_block(text, s)
+                            if block is not None:
+                                label = "fn %s" % s
+                        if label is None:
+                            label, block = "expr", s
+                        print("%s ! {%s}" % (label, ", ".join(repl_detect_effects(block))))
+                elif cmd == ":load":
+                    if not rest or not os.path.exists(rest):
+                        print("[load] file not found: %s" % (rest or "<empty>"))
+                    else:
+                        with open(rest) as f:
+                            lines = f.read().split("\n")
+                        while lines and lines[-1] == "":
+                            lines.pop()
+                        buf.extend(lines)
+                        print("[buffer] %s loaded (%d lines)" % (rest, len(lines)))
+                else:
+                    print("unknown command: %s — :help for help" % cmd)
+            elif DECL_START_RE.match(s):
+                pending = [line]
+            else:
+                prelude = [l for l in buf if not re.match(r"^\s*(?:pub\s+)?fn\s+main\b", l)]
+                repl_eval_expr(s, prelude)
+        except Exception as e:
+            print("[repl] internal error (non-fatal): %s" % e)
+
+
+def _os_makedirs(d):
+    os.makedirs(d, exist_ok=True)
+
+
+def _repl_tmp_probe(expr, prelude):
+    with open(REPL_TYPE_TES, "w") as f:
+        f.write(("\n".join(prelude) + "\n" if prelude else "")
+                + "fn __repl_probe() -> unit { %s }\n" % expr)
+    return REPL_TYPE_TES
+
+
+# ---------------------------------------------------------------------------
+# LSP
+# ---------------------------------------------------------------------------
+
+LSP_CAPABILITIES = {
+    "capabilities": {
+        "textDocumentSync": {"openClose": True, "change": 1},
+        "hoverProvider": True,
+        "completionProvider": {"triggerCharacters": [":", "."]},
+        "definitionProvider": True,
+        "documentFormattingProvider": True,
+        "renameProvider": True,
+        "referencesProvider": True,
+        "inlayHintProvider": True,
+        "codeActionProvider": True,
+    }
+}
+
+
+def lsp_read_message(stdin):
+    """reads a JSON-RPC 2.0 message (Content-Length); None on EOF, {} on
+    malformed message (never raises)."""
+    headers = {}
+    saw_any = False
+    while True:
+        line = stdin.readline()
+        if not line:
+            return None
+        s = line.decode(errors="replace").rstrip("\r\n")
+        if s == "":
+            break
+        saw_any = True
+        if ":" in s:
+            k, v = s.split(":", 1)
+            try:
+                headers[k.strip().lower()] = v.strip()
+            except Exception:
+                pass
+    if not saw_any and not headers:
+        return {}
+    try:
+        n = int(headers.get("content-length", "0"))
+    except ValueError:
+        return {}
+    if n <= 0:
+        return {}
+    body = b""
+    while len(body) < n:
+        chunk = stdin.read(n - len(body))
+        if not chunk:
+            return None
+        body += chunk
+    try:
+        return _json.loads(body.decode(errors="replace"))
+    except Exception:
+        return {}
+
+
+def _lsp_diagnostics(uri_path):
+    rc, out = fe_check(uri_path)
+    diags = parse_diagnostics(out)
+    return [{"range": {"start": {"line": d["line"], "character": d["col"]},
+                       "end": {"line": d["line"], "character": d["col"] + 1}},
+             "severity": d["severity"],
+             "code": d["code"],
+             "source": "tesselc",
+             "message": d["message"]} for d in diags]
+
+
+def _lsp_apply_change(text, change):
+    if "range" in change:
+        try:
+            lines = text.split("\n")
+            r = change["range"]
+            sl, sc = r["start"]["line"], r["start"]["character"]
+            el, ec = r["end"]["line"], r["end"]["character"]
+            if sl == el:
+                lines[sl] = lines[sl][:sc] + change.get("text", "") + lines[sl][ec:]
+            else:
+                mid = change.get("text", "")
+                lines = (lines[:sl] + [lines[sl][:sc] + mid + lines[el][ec:]]
+                         + lines[el + 1:])
+            return "\n".join(lines)
+        except Exception:
+            return text
+    return change.get("text", text)
+
+
+def _lsp_word_at(text, line, character):
+    lines = text.split("\n")
+    if line < 0 or line >= len(lines):
+        return None
+    s = lines[line]
+    col = min(max(0, character), len(s))
+    start = col
+    while start > 0 and (s[start - 1].isalnum() or s[start - 1] == "_"):
+        start -= 1
+    end = col
+    while end < len(s) and (s[end].isalnum() or s[end] == "_"):
+        end += 1
+    if start == end:
+        return None
+    return {"name": s[start:end], "start": start, "end": end}
+
+
+LSP_KIND = {"fn": 3, "kernel": 3, "macro": 3, "pipeline": 6, "mod": 2,
+            "struct": 23, "trait": 8, "effect": 9, "schedule": 13}
+LSP_KIND_NAME = {"fn": "function", "kernel": "kernel", "macro": "macro",
+                 "pipeline": "pipeline", "mod": "module", "struct": "struct",
+                 "trait": "trait", "effect": "effect", "schedule": "schedule"}
+
+
+def _lsp_all_occurrences(text):
+    """all identifier occurrences outside comments → [(line, name, col)]"""
+    out = []
+    for i, s in enumerate(text.split("\n")):
+        code, _c = _split_comment(s)
+        for m in re.finditer(r"[A-Za-z_][A-Za-z0-9_]*", code):
+            out.append((i, m.group(0), m.start()))
+    return out
+
+
+def _lsp_rename_edits(text, old, new):
+    return [{"range": {"start": {"line": ln, "character": col},
+                       "end": {"line": ln, "character": col + len(old)}},
+             "newText": new}
+            for (ln, name, col) in _lsp_all_occurrences(text) if name == old]
+
+
+LET_RE = re.compile(
+    r"^\s*let\s+([A-Za-z_][A-Za-z0-9_]*)\s*(:\s*([\w<>:, \[\]]+?)\s*)?=\s*(.*)$")
+
+
+def _lsp_ret_types(text):
+    rets = {}
+    for d in parse_declarations(text):
+        m = re.search(r"->\s*([\w:]+)", d["signature"])
+        if m:
+            rets[d["name"]] = m.group(1)
+    return rets
+
+
+def _lsp_let_type(expr, ret_types):
+    e = (expr or "").strip()
+    if e in ("true", "false"):
+        return "bool"
+    if e.startswith('"'):
+        return "String"
+    if re.fullmatch(r"[\d\s+\-*/().]+", e) and "." in e:
+        return "f32"
+    if re.fullmatch(r"[\d\s+\-*/()]+", e) and re.search(r"\d", e):
+        return "i32"
+    m = re.match(r"([A-Za-z_]\w*)\s*\(", e)
+    if m and m.group(1) in ret_types:
+        return ret_types[m.group(1)]
+    return None
+
+
+def _lsp_inlay_hints(text):
+    """type hints for lets: declared type if annotated, else inferred
+    (literal or return type of a declared fn)."""
+    hints = []
+    rets = _lsp_ret_types(text)
+    for i, s in enumerate(text.split("\n")):
+        code, _c = _split_comment(s)
+        m = LET_RE.match(code)
+        if not m:
+            continue
+        name, ann, expr = m.group(1), (m.group(3) or "").strip(), m.group(4)
+        if ann:
+            hints.append({"line": i, "character": len(code.rstrip()),
+                          "label": ": %s (declared)" % ann.split()[0]})
+            continue
+        typ = _lsp_let_type(expr, rets)
+        if typ:
+            mname = re.match(r"^\s*let\s+%s" % re.escape(name), code)
+            col = mname.end() if mname else len(code.rstrip())
+            hints.append({"line": i, "character": col, "label": ": %s" % typ})
+    return hints
+
+
+CODEACTION_KB = {
+    "E-TYPE-001": "check the argument type (expected vs found)",
+    "E-TYPE-002": "check the function return type",
+    "E-TYPE-003": "check String vs i32 types",
+    "E-SHAPE-001": "tensors: incompatible dimensions between operands",
+}
+
+
+def _lsp_code_actions(text, uri, diags):
+    actions = []
+    lines = text.split("\n")
+    for d in diags:
+        code = d.get("code", "") or ""
+        line = (d.get("range", {}).get("start", {}) or {}).get("line", 0)
+        col = (d.get("range", {}).get("start", {}) or {}).get("character", 0)
+        kb = CODEACTION_KB.get(code)
+        if kb:
+            actions.append({"title": "%s : %s" % (code, kb), "kind": "quickfix",
+                            "diagnostics": [d]})
+        else:
+            actions.append({"title": "%s: see the error code documentation "
+                                     "— %s" % (code or "E-???",
+                                                        d.get("message", "")[:80]),
+                            "kind": "quickfix", "diagnostics": [d]})
+        # mechanical fix: boolean literal where an integer is expected
+        w = _lsp_word_at(text, line, col)
+        if code.startswith("E-TYPE") and w and w["name"] in ("true", "false"):
+            actions.append({
+                "title": "convert %s to %s (an integer is expected)"
+                         % (w["name"], "1" if w["name"] == "true" else "0"),
+                "kind": "quickfix", "diagnostics": [d],
+                "edit": {"changes": {uri: [{"range": {
+                    "start": {"line": line, "character": w["start"]},
+                    "end": {"line": line, "character": w["end"]}},
+                    "newText": "1" if w["name"] == "true" else "0"}]}}})
+    return actions
+
+
+def cmd_lsp(args):
+    """LSP server over stdio: real diagnostics (frontend --check), hover,
+    completion, definition, formatting. Never crashes on invalid input."""
+    store = {}          # uri -> text
+    shutdown_requested = False
+    stdin = sys.stdin.buffer
+    stdout = sys.stdout.buffer
+
+    def send(msg):
+        try:
+            data = _json.dumps(msg).encode("utf-8")
+            stdout.write(b"Content-Length: %d\r\n\r\n" % len(data) + data)
+            stdout.flush()
+        except Exception:
+            pass
+
+    def reply(mid, result=None, error=None):
+        if mid is None:
+            return
+        msg = {"jsonrpc": "2.0", "id": mid}
+        if error is not None:
+            msg["error"] = error
+        else:
+            msg["result"] = result
+        send(msg)
+
+    def notify(method, params):
+        send({"jsonrpc": "2.0", "method": method, "params": params})
+
+    def publish(uri):
+        path = uri[len("file://"):] if uri.startswith("file://") else uri
+        try:
+            diags = _lsp_diagnostics(path)
+        except Exception:
+            diags = []
+        notify("textDocument/publishDiagnostics", {"uri": uri, "diagnostics": diags})
+
+    while True:
+        try:
+            msg = lsp_read_message(stdin)
+        except Exception:
+            return 0
+        if msg is None:            # EOF
+            return 0
+        if not isinstance(msg, dict) or msg == {}:
+            continue               # malformed: silently ignore
+        method = msg.get("method", "")
+        mid = msg.get("id")
+        params = msg.get("params") or {}
+        try:
+            if method == "initialize":
+                reply(mid, {"capabilities": LSP_CAPABILITIES["capabilities"],
+                            "serverInfo": {"name": "tesselc-lsp", "version": "1.0.0"}})
+            elif method == "initialized":
+                pass
+            elif method == "shutdown":
+                shutdown_requested = True
+                reply(mid, None)
+            elif method == "exit":
+                return 0 if shutdown_requested else 1
+            elif method == "textDocument/didOpen":
+                td = params.get("textDocument") or {}
+                uri = td.get("uri", "")
+                store[uri] = td.get("text", "")
+                publish(uri)
+            elif method == "textDocument/didChange":
+                td = params.get("textDocument") or {}
+                uri = td.get("uri", "")
+                changes = params.get("contentChanges") or []
+                text = store.get(uri, "")
+                for ch in changes:
+                    text = _lsp_apply_change(text, ch)
+                store[uri] = text
+                publish(uri)
+            elif method == "textDocument/didClose":
+                store.pop(params.get("textDocument", {}).get("uri", ""), None)
+            elif method == "textDocument/didSave":
+                pass
+            elif method == "textDocument/hover":
+                uri = (params.get("textDocument") or {}).get("uri", "")
+                pos = params.get("position") or {}
+                text = store.get(uri, "")
+                result = None
+                w = _lsp_word_at(text, pos.get("line", 0), pos.get("character", 0))
+                if w:
+                    for d in parse_declarations(text):
+                        if d["name"] == w["name"]:
+                            result = {
+                                "contents": {"kind": "markdown", "value":
+                                             "**%s** %s\n\n```tessel\n%s\n```"
+                                             % (LSP_KIND_NAME.get(d["kind"], d["kind"]),
+                                                d["name"], d["signature"])},
+                                "range": {"start": {"line": d["line"],
+                                                    "character": d["col"]},
+                                          "end": {"line": d["line"],
+                                                  "character": d["col"] + len(w["name"])}}}
+                            break
+                reply(mid, result)
+            elif method == "textDocument/definition":
+                uri = (params.get("textDocument") or {}).get("uri", "")
+                pos = params.get("position") or {}
+                text = store.get(uri, "")
+                result = None
+                w = _lsp_word_at(text, pos.get("line", 0), pos.get("character", 0))
+                if w:
+                    for d in parse_declarations(text):
+                        if d["name"] == w["name"]:
+                            result = {"uri": uri,
+                                      "range": {"start": {"line": d["line"],
+                                                          "character": d["col"]},
+                                                "end": {"line": d["line"],
+                                                        "character": d["col"] + len(d["name"])}}}
+                            break
+                reply(mid, result)
+            elif method == "textDocument/completion":
+                text = store.get((params.get("textDocument") or {}).get("uri", ""), "")
+                items = [{"label": k, "kind": 14} for k in TESSEL_KEYWORDS]
+                for d in parse_declarations(text):
+                    items.append({"label": d["name"],
+                                  "kind": LSP_KIND.get(d["kind"], 1),
+                                  "detail": d["signature"]})
+                reply(mid, {"isIncomplete": False, "items": items})
+            elif method == "textDocument/formatting":
+                uri = (params.get("textDocument") or {}).get("uri", "")
+                text = store.get(uri, "")
+                if uri.startswith("file://") and not text:
+                    try:
+                        with open(uri[len("file://"):]) as f:
+                            text = f.read()
+                    except Exception:
+                        text = ""
+                formatted = fmt_text(text)
+                lines = text.split("\n")
+                edit = {"range": {"start": {"line": 0, "character": 0},
+                                  "end": {"line": len(lines) - 1,
+                                          "character": len(lines[-1])}},
+                        "newText": formatted}
+                reply(mid, [edit])
+            elif method == "textDocument/references":
+                uri = (params.get("textDocument") or {}).get("uri", "")
+                pos = params.get("position") or {}
+                text = store.get(uri, "")
+                result = []
+                w = _lsp_word_at(text, pos.get("line", 0), pos.get("character", 0))
+                if w:
+                    include = ((params.get("context") or {}).get("includeDeclaration", True))
+                    decls = {d["name"]: d for d in parse_declarations(text)}
+                    for (ln, name, col) in _lsp_all_occurrences(text):
+                        if name != w["name"]:
+                            continue
+                        d = decls.get(name)
+                        is_def = d is not None and d["line"] == ln and d["col"] == col
+                        if is_def and not include:
+                            continue
+                        result.append({"uri": uri, "range": {
+                            "start": {"line": ln, "character": col},
+                            "end": {"line": ln, "character": col + len(name)}}})
+                reply(mid, result)
+            elif method == "textDocument/rename":
+                uri = (params.get("textDocument") or {}).get("uri", "")
+                pos = params.get("position") or {}
+                text = store.get(uri, "")
+                new = params.get("newName", "")
+                w = _lsp_word_at(text, pos.get("line", 0), pos.get("character", 0))
+                if w is None or not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", new or ""):
+                    reply(mid, error={"code": -32602,
+                                      "message": "rename: position not on a symbol or "
+                                                 "invalid new name (%r)" % new})
+                else:
+                    reply(mid, {"changes": {uri: _lsp_rename_edits(text, w["name"], new)}})
+            elif method == "textDocument/inlayHint":
+                uri = (params.get("textDocument") or {}).get("uri", "")
+                text = store.get(uri, "")
+                result = [{"position": {"line": h["line"], "character": h["character"]},
+                           "label": h["label"], "kind": 1,
+                           "range": {"start": {"line": h["line"], "character": 0},
+                                     "end": {"line": h["line"],
+                                             "character": max(0, h["character"] - 1)}}}
+                          for h in _lsp_inlay_hints(text)]
+                reply(mid, result)
+            elif method == "textDocument/codeAction":
+                uri = (params.get("textDocument") or {}).get("uri", "")
+                text = store.get(uri, "")
+                diags = ((params.get("context") or {}).get("diagnostics") or [])
+                if not diags:
+                    path = uri[len("file://"):] if uri.startswith("file://") else uri
+                    try:
+                        diags = _lsp_diagnostics(path)
+                    except Exception:
+                        diags = []
+                reply(mid, _lsp_code_actions(text, uri, diags))
+            elif method == "$/cancelRequest" or method.startswith("$/"):
+                pass
+            elif mid is not None:
+                reply(mid, error={"code": -32601,
+                                  "message": "unknown method: %s" % method})
+            # unknown notification: ignored
+        except Exception as e:
+            reply(mid, error={"code": -32603, "message": "internal error: %s" % e})
+
+
+# ---------------------------------------------------------------------------
+# doc
+# ---------------------------------------------------------------------------
+
+def _parse_doc_items(text):
+    """declarations + /// doc comments → [{kind,name,line,signature,doc}]"""
+    items = []
+    pending = []
+    for i, ln in enumerate(text.split("\n")):
+        st = ln.strip()
+        if st.startswith("///"):
+            pending.append(st[3:].strip())
+            continue
+        m = DECL_RE.match(ln)
+        if m:
+            items.append({"kind": m.group(1), "name": m.group(2), "line": i,
+                          "signature": ln.strip(), "doc": " ".join(pending)})
+        if st and not st.startswith("//"):
+            pending = []
+        elif st.startswith("//") and not st.startswith("///"):
+            pending = []
+    return items
+
+
+HTML_CSS = """
+body{font-family:system-ui,sans-serif;margin:0;color:#1a2027;background:#f6f7f9}
+main{max-width:56rem;margin:0 auto;padding:1.25rem;box-sizing:border-box}
+h1,h2{color:#15243f}h2{border-bottom:2px solid #3b82c4;padding-bottom:.3rem;margin-top:2rem}
+pre{background:#15243f;color:#d9e6f2;padding:1rem;border-radius:8px;overflow-x:auto}
+.doc{color:#4a5568;font-style:italic;margin:.2rem 0 .6rem}
+code,pre{font-family:ui-monospace,monospace;font-size:.92rem}
+ul{padding-left:1.2rem}a{color:#2563a8}
+@media(max-width:640px){main{padding:.75rem}pre{padding:.7rem}}
+"""
+
+
+def _doc_html_page(title, body):
+    return ("<!doctype html><html lang=\"en\"><head><meta charset=\"utf-8\">"
+            "<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">"
+            "<title>%s — Tessel doc</title><style>%s</style></head><body>"
+            "<main>%s</main></body></html>" % (title, HTML_CSS, body))
+
+
+def _html_escape(s):
+    return (s.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;"))
+
+
+def cmd_doc(args):
+    """documentation: tesselc doc <file.tes> --json | --html <dir>
+    (legacy mode with no option: build/doc/index.md summary)"""
+    file_arg = None
+    html_dir = None
+    as_json = "--json" in args
+    i = 0
+    while i < len(args):
+        a = args[i]
+        if a == "--html" and i + 1 < len(args):
+            html_dir = args[i + 1]
+            i += 2
+        elif a.startswith("--html="):
+            html_dir = a.split("=", 1)[1]
+            i += 1
+        elif a == "--json":
+            i += 1
+        elif a.endswith(".tes"):
+            file_arg = a
+            i += 1
+        else:
+            i += 1
+
+    if as_json:
+        if not file_arg:
+            print("doc --json: a .tes file is required (e.g. tesselc doc examples/traits.tes --json)")
+            return 2
+        try:
+            content = open(file_arg).read()
+        except Exception as e:
+            print("doc: cannot read (%s)" % e)
+            return 1
+        items = _parse_doc_items(content)
+        out = {"file": file_arg,
+               "items": items,
+               "fns": [x for x in items if x["kind"] == "fn"],
+               "kernels": [x for x in items if x["kind"] == "kernel"],
+               "structs": [x for x in items if x["kind"] == "struct"],
+               "traits": [x for x in items if x["kind"] == "trait"],
+               "effects": [x for x in items if x["kind"] == "effect"]}
+        print(_json.dumps(out, indent=2))
+        return 0
+
+    if html_dir:
+        if not file_arg:
+            print("doc --html: a .tes file is required (e.g. tesselc doc examples/traits.tes --html /tmp/doc_html)")
+            return 2
+        scope_dir = os.path.dirname(os.path.abspath(file_arg)) or "."
+        files = sorted(f for f in os.listdir(scope_dir) if f.endswith(".tes"))
+        os.makedirs(html_dir, exist_ok=True)
+        entries = []
+        for f in files:
+            path = os.path.join(scope_dir, f)
+            try:
+                content = open(path).read()
+            except Exception:
+                continue
+            items = _parse_doc_items(content)
+            parts = ["<h1>%s</h1>" % f]
+            for it in items:
+                parts.append("<h2><code>%s</code></h2>" % _html_escape(it["signature"]))
+                if it["doc"]:
+                    parts.append("<p class=\"doc\">/// %s</p>" % _html_escape(it["doc"]))
+            parts.append("<h2>Source code</h2><pre><code>%s</code></pre>"
+                         % _html_escape(content))
+            page = _doc_html_page(f, "\n".join(parts))
+            dest = os.path.join(html_dir, f[:-4] + ".html")
+            with open(dest, "w") as fh:
+                fh.write(page)
+            entries.append((f, f[:-4] + ".html", len(items)))
+        idx_body = ["<h1>Tessel — documentation</h1><ul>"]
+        for f, page, n in entries:
+            idx_body.append("<li><a href=\"%s\">%s</a> — %d declaration(s)</li>"
+                            % (page, f, n))
+        idx_body.append("</ul>")
+        with open(os.path.join(html_dir, "index.html"), "w") as fh:
+            fh.write(_doc_html_page("Tessel doc", "\n".join(idx_body)))
+        print("HTML doc generated: %s (index.html + %d page(s))"
+              % (html_dir, len(entries)))
+        return 0
+
+    # legacy mode: markdown summary
+    os.makedirs("build/doc", exist_ok=True)
+    lines = ["# Tessel — generated documentation\n"]
+    for d in (".", "examples"):
+        if not os.path.isdir(d):
+            continue
+        for f in sorted(os.listdir(d)):
+            if not f.endswith(".tes"):
+                continue
+            lines.append("\n## %s\n" % os.path.join(d, f) if d == "examples" else "\n## %s\n" % f)
+            try:
+                content = open(os.path.join(d, f)).read()
+            except Exception:
+                continue
+            for dl in parse_declarations(content):
+                lines.append("- `%s`" % dl["signature"])
+    dest = os.path.join("build/doc", args[0] if args and not args[0].startswith("-") else "index.md")
+    open(dest, "w").write("\n".join(lines) + "\n")
+    print("doc generated: %s (%d entries)" % (dest, sum(1 for l in lines if l.startswith("- "))))
+    return 0
+
+
+# ---------------------------------------------------------------------------
+# test
+# ---------------------------------------------------------------------------
+
+def cmd_test(args):
+    """runs e2e_phase4.sh + e2e_phase5.sh from the project root.
+    --verbose: show everything. Returns 0 iff both pass."""
+    verbose = "--verbose" in args
+    scripts = [os.path.join(ROOT, "e2e_phase4.sh"),
+               os.path.join(ROOT, "e2e_phase5.sh")]
+    results = []
+    env = dict(ENV)
+    # the e2e scripts accept these overrides; point them at the real binaries
+    if LLC:
+        env["LLC_BIN"] = LLC
+    if CLANG:
+        env["CC_BIN"] = CLANG
+    for sc in scripts:
+        print("=== %s ===" % os.path.basename(sc))
+        sys.stdout.flush()
+        try:
+            if verbose:
+                r = subprocess.run(["bash", sc], cwd=ROOT, env=env)
+            else:
+                r = subprocess.run(["bash", sc], cwd=ROOT, env=env,
+                                   capture_output=True, text=True, timeout=1800)
+                for ln in (r.stdout or "").splitlines():
+                    if ("PASS :" in ln or "FAIL :" in ln or "summary" in ln.lower()
+                            or ln.startswith("==")):
+                        print(ln)
+                if r.returncode != 0 and (r.stderr or "").strip():
+                    print("[stderr] " + r.stderr.strip().splitlines()[-1])
+        except subprocess.TimeoutExpired:
+            print("  FAIL : %s (timeout)" % os.path.basename(sc))
+            r = None
+        results.append(r.returncode if r is not None else 1)
+    total = sum(results)
+    print("")
+    print("=== tesselc test : phase4=%s phase5=%s → %s ==="
+          % ("OK" if results[0] == 0 else "FAIL", "OK" if results[1] == 0 else "FAIL",
+             "OK" if total == 0 else "FAIL"))
+    return 0 if total == 0 else 1
+
+
+# ---------------------------------------------------------------------------
+# schedule (unchanged)
+# ---------------------------------------------------------------------------
+
+SCHEDULE_TARGETS = ("cpu", "gpu", "vulkan", "cuda", "metal", "spirv")
+GPU_TARGETS = ("gpu", "vulkan", "cuda", "metal", "spirv")
+
+
+def _sched_target(fields):
+    for f in fields:
+        # the tir emits the fields as s-expressions: "(target vulkan)"
+        s = f.strip().strip("()")
+        m = re.match(r"target\s+(\w+)", s)
+        if m:
+            return m.group(1).lower()
+    return None
+
+
+def cmd_schedule(args):
+    """shows the effective schedule of the tir; --target validated:
+    cpu|gpu|vulkan|cuda|metal|spirv (gpu remapped to vulkan)."""
+    src = None
+    target = "cpu"
+    for a in args:
+        if a.startswith("--target="):
+            target = a.split("=", 1)[1].strip().lower()
+        elif not a.startswith("-") and src is None:
+            src = a
+    if src is None:
+        print("usage: tesselc schedule <file.tes> [--target=cpu|gpu|vulkan|cuda|metal|spirv]")
+        return 2
+    if target not in SCHEDULE_TARGETS:
+        print("error[E-SCHED-002]: unknown target: --target=%s" % target)
+        print("  valid targets: %s" % ", ".join(SCHEDULE_TARGETS))
+        print("  --> %s" % src)
+        return 1
+    eff = "vulkan" if target == "gpu" else target  # 3.6.1: gpu remapped to vulkan
+    tmp = os.path.join(BUILD_DIR, "sched.tir")
+    if _call([FRONTEND, src, "-o", tmp]):
+        print("schedule: cannot produce the tir for %s" % src)
+        return 1
+    scheds = []
+    cur = None
+    for ln in open(tmp):
+        s = ln.strip()
+        if s.startswith("(schedule "):
+            cur = [s.split()[1].rstrip(")"), []]
+        elif cur is not None:
+            if s.startswith(")"):
+                scheds.append(cur)
+                cur = None
+            else:
+                cur[1].append(s)
+    if not scheds:
+        print("no schedule declared (auto-scheduling available via --auto)")
+        return 1
+    if eff != "cpu":
+        # GPU target: the tir must contain a GPU schedule (3.3.1/3.3.2)
+        if not any(_sched_target(fields) in GPU_TARGETS for _n, fields in scheds):
+            print("error[E-GPU-001]: no GPU schedule in %s — target %s impossible" % (src, eff))
+            print("  add a `schedule <kernel> = GPU { target: %s ... }` block "
+                  "or use --target=cpu" % eff)
+            return 1
+    for name, fields in scheds:
+        print("schedule %s [%s]" % (name, eff))
+        for f in fields:
+            print("  %s" % f)
+    return 0
+
+
+# ---------------------------------------------------------------------------
+# tpm: package manager with persistent JSON registry
+# ---------------------------------------------------------------------------
+
+def _registry_path():
+    return os.environ.get("TESSEL_REGISTRY") or os.path.join(REPL_DIR, "registry.json")
+
+
+def _registry_store():
+    """directory of the registry tarballs (next to the registry file)."""
+    return os.path.join(os.path.dirname(_registry_path()), "store")
+
+
+def _load_registry():
+    path = _registry_path()
+    if os.path.exists(path):
+        try:
+            with open(path) as f:
+                reg = _json.load(f)
+            if isinstance(reg, dict) and isinstance(reg.get("packages", {}), dict):
+                return reg
+        except Exception:
+            pass
+    return {"packages": {}}
+
+
+def _save_registry(reg):
+    path = _registry_path()
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    with open(path, "w") as f:
+        _json.dump(reg, f, indent=2, sort_keys=True)
+    return path
+
+
+def _sha256_file(path):
+    h = hashlib.sha256()
+    with open(path, "rb") as f:
+        for chunk in iter(lambda: f.read(65536), b""):
+            h.update(chunk)
+    return h.hexdigest()
+
+
+def _make_pkg_tar(dest, name, version, src_dir):
+    """creates a tar.gz (src/ + Tessel.toml) and returns (path, sha256)."""
+    os.makedirs(os.path.dirname(dest), exist_ok=True)
+    with tarfile.open(dest, "w:gz") as tf:
+        tf.add(src_dir, arcname="src")
+    return dest, _sha256_file(dest)
+
+
+def _seed_registry():
+    """seed registry: tessel-json / tessel-math with real tarballs."""
+    reg = _load_registry()
+    changed = False
+    seed_src = os.path.join(_registry_store(), "_seed")
+    os.makedirs(seed_src, exist_ok=True)
+    seeds = {
+        "tessel-json": ("1.0.0", "JSON encode/decode for Tessel",
+                        'pub fn encode(x: i32) -> String { x.to_string() }\n\n'
+                        'pub fn version() -> String { "tessel-json 1.0.0" }\n'),
+        "tessel-math": ("1.2.0", "kernels matmul/stencil",
+                        'kernel matmul2(A: borrow Tensor<f32, [N]>, B: borrow Tensor<f32, [N]>) -> owned Tensor<f32, [N]>\nwhere N : Nat\n{\n    out[i] = A[i] * B[i]\n}\n'),
+    }
+    for name, (version, desc, stub) in seeds.items():
+        pkg = reg["packages"].setdefault(name, {"desc": desc, "versions": {}})
+        if pkg.get("desc") != desc:  # keep the seed description canonical/English
+            pkg["desc"] = desc
+            changed = True
+        if version not in pkg["versions"]:
+            srcdir = os.path.join(seed_src, name, "src")
+            os.makedirs(srcdir, exist_ok=True)
+            with open(os.path.join(srcdir, "lib.tes"), "w") as f:
+                f.write(stub)
+            tar, sha = _make_pkg_tar(
+                os.path.join(_registry_store(), "%s-%s.tar.gz" % (name, version)),
+                name, version, srcdir)
+            pkg["versions"][version] = {"sha256": sha, "path": tar}
+            changed = True
+    if changed:
+        _save_registry(reg)
+    return reg
+
+
+def _load_manifest(mpath="Tessel.toml"):
+    import tomllib
+    if os.path.exists(mpath):
+        with open(mpath, "rb") as f:
+            return tomllib.load(f)
+    return None
+
+
+def save(manifest, package, deps):
+    with open(manifest, "w") as f:
+        f.write('[package]\nname = "%s"\nversion = "%s"\n'
+                % (package.get("name", "my-app"), package.get("version", "0.1.0")))
+        if package.get("description"):
+            f.write('description = "%s"\n' % package["description"])
+        f.write("\n[dependencies]\n")
+        for k, v in deps.items():
+            f.write('%s = "%s"\n' % (k, v))
+
+
+def _load_lock(mpath="Tessel.lock"):
+    """Tessel.lock: [[package]] name/version/sha256 → list of dicts."""
+    if not os.path.exists(mpath):
+        return []
+    try:
+        import tomllib
+        with open(mpath, "rb") as f:
+            return tomllib.load(f).get("package", [])
+    except Exception:
+        return []
+
+
+def _save_lock(packages, mpath="Tessel.lock"):
+    with open(mpath, "w") as f:
+        f.write("# Tessel.lock — generated by tpm (do not edit by hand)\n")
+        for p in packages:
+            f.write("\n[[package]]\nname = \"%s\"\nversion = \"%s\"\nsha256 = \"%s\"\n"
+                    % (p["name"], p["version"], p["sha256"]))
+
+
+def _safe_extract(tar_path, dest):
+    """safe extraction (rejects absolute paths / traversal)."""
+    with tarfile.open(tar_path) as tf:
+        for m in tf.getmembers():
+            norm = os.path.normpath(m.name)
+            if norm.startswith(("..", "/")) or (m.issym() or m.islnk()):
+                raise ValueError("unsafe tar entry: %s" % m.name)
+        try:
+            tf.extractall(dest, filter="data")
+        except TypeError:  # Python < 3.12
+            tf.extractall(dest)
+
+
+def _ver_tuple(v):
+    """semver → (major, minor, patch) tuple for comparison"""
+    parts = re.split(r"[.\-+]", v.strip())
+    nums = []
+    for x in parts[:3]:
+        try:
+            nums.append(int(x))
+        except ValueError:
+            nums.append(0)
+    while len(nums) < 3:
+        nums.append(0)
+    return tuple(nums)
+
+
+def _constraint_match(constraint, version):
+    """semver ranges: ^1.2.3, ~1.2, >=1.0,<2.0 (comma = AND), 1.0.0, *"""
+    c = constraint.strip()
+    if c == "*" or c == "":
+        return True
+    t = _ver_tuple(version)
+    for part in c.split(","):
+        p = part.strip()
+        if not p:
+            continue
+        if p.startswith("^"):
+            base = _ver_tuple(p[1:])
+            if base[0] != t[0] or t < base:
+                return False
+        elif p.startswith("~"):
+            base = _ver_tuple(p[1:])
+            if (base[0], base[1]) != (t[0], t[1]) or t < base:
+                return False
+        elif p.startswith(">="):
+            if t < _ver_tuple(p[2:]):
+                return False
+        elif p.startswith(">"):
+            if t <= _ver_tuple(p[1:]):
+                return False
+        elif p.startswith("<="):
+            if t > _ver_tuple(p[2:]):
+                return False
+        elif p.startswith("<"):
+            if t >= _ver_tuple(p[1:]):
+                return False
+        else:
+            if t != _ver_tuple(p):
+                return False
+    return True
+
+
+def _best_version(versions, constraint):
+    """best registry version satisfying the constraint"""
+    m = [v for v in versions if _constraint_match(constraint, v)]
+    if not m:
+        return None
+    return sorted(m, key=_ver_tuple)[-1]
+
+
+def _registry_from_url(url):
+    """fetches the network registry: GET url/registry.json (urllib)"""
+    import json, urllib.request
+    u = url.rstrip("/") + "/registry.json"
+    with urllib.request.urlopen(u, timeout=10) as r:
+        return json.loads(r.read().decode("utf-8"))
+
+
+def _tarball_from_url(url, name, ver, dest):
+    """downloads url/tar/<name>-<ver>.tar.gz into dest"""
+    import urllib.request
+    u = "%s/tar/%s-%s.tar.gz" % (url.rstrip("/"), name, ver)
+    with urllib.request.urlopen(u, timeout=30) as r:
+        data = r.read()
+    with open(dest, "wb") as f:
+        f.write(data)
+
+
+def cmd_tpm(args):
+    """package manager : init | add | build | test | publish | search | update | remove | serve"""
+    if not args:
+        print("usage: tpm init|add <pkg>[@<ver>] [--from URL]|build|test|publish [--force]|search <q> [--json]|json|update|remove <pkg>|serve [--port P]")
+        return 2
+    cmdt = args[0]
+    manifest = "Tessel.toml"
+    cwd = os.getcwd()
+
+    if cmdt == "init":
+        # tpm init [dir]: creates the project in dir (else the current directory)
+        target = next((a for a in args[1:] if not a.startswith("-")), "")
+        if target:
+            os.makedirs(target, exist_ok=True)
+            os.chdir(target)
+        if os.path.exists(manifest):
+            print("Tessel.toml already exists")
+            return 1
+        save(manifest, {"name": "my-app", "version": "0.1.0",
+                        "description": "my Tessel project"}, {})
+        os.makedirs("src", exist_ok=True)
+        if not os.path.exists("src/main.tes"):
+            with open("src/main.tes", "w") as f:
+                f.write('fn main() ! {IO} {\n    println("hello from tpm")\n}\n')
+        if not os.path.exists(".gitignore"):
+            with open(".gitignore", "w") as f:
+                f.write("build/\nvendor/\n")
+        print("project initialized: Tessel.toml, src/main.tes, .gitignore")
+        return 0
+
+    # 4.8.6: search/json query the registry — no Tessel.toml needed
+    # (the block further down after _load_manifest is for add/build/test/publish/...)
+    if cmdt in ("search", "json"):
+        if cmdt == "json":
+            args = ["search"] + args[1:] + ["--json"]
+            cmdt = "search"
+        as_json = "--json" in args
+        rest = [a for a in args[1:] if a != "--json"]
+        q = (rest[0] if rest else "").lower()
+        reg = _seed_registry()
+        rows = []
+        for name in sorted(reg["packages"]):
+            entry = reg["packages"][name]
+            desc = entry.get("desc", "")
+            if q and q not in name.lower() and q not in desc.lower():
+                continue
+            for ver in sorted(entry["versions"]):
+                rows.append({"name": name, "version": ver, "desc": desc,
+                             "sha256": entry["versions"][ver]["sha256"]})
+        if as_json:
+            print(_json.dumps({"query": q, "count": len(rows),
+                               "registry": _registry_path(), "packages": rows}, indent=2))
+        else:
+            if not rows:
+                print("no package for %r" % q)
+            for r_ in rows:
+                print("%-16s %-8s %s" % (r_["name"], r_["version"], r_["desc"]))
+        return 0
+
+    pkg = _load_manifest(manifest)
+    if pkg is None:
+        print("Tessel.toml not found (run tpm init first)")
+        return 1
+    package = pkg.get("package", {})
+    deps = dict(pkg.get("dependencies", {}))
+
+    if cmdt == "add":
+        if len(args) < 2:
+            print("usage: tpm add <pkg>[@<version>] [--from URL]")
+            return 2
+        spec = next((a for a in args[1:] if not a.startswith("-")), args[1])
+        neturl = None
+        if "--from" in args:
+            neturl = args[args.index("--from") + 1]
+        if "@" in spec:
+            name, ver = spec.split("@", 1)
+        else:
+            name, ver = spec, None
+        if neturl:
+            # network registry: JSON metadata + tarball downloaded via HTTP
+            reg = _registry_from_url(neturl)
+        else:
+            reg = _seed_registry()
+        entry = reg["packages"].get(name)
+        if not entry or not entry.get("versions"):
+            print("package not found in the registry: %s" % name)
+            return 1
+        versions = entry["versions"]
+        if ver is None:
+            ver = sorted(versions, key=_ver_tuple)[-1]
+        elif _constraint_match(ver, "0.0.1") or ver.startswith(("^", "~", ">=", ">", "<=", "<")) or "," in ver:
+            # constraint (range): best registry version
+            best = _best_version(list(versions), ver)
+            if best is None:
+                print("no version satisfies %s@%s (available: %s)"
+                      % (name, ver, ", ".join(sorted(versions))))
+                return 1
+            print("constraint %s@%s → %s" % (name, ver, best))
+            ver = best
+        if ver not in versions:
+            print("version not found: %s@%s (available: %s)"
+                  % (name, ver, ", ".join(sorted(versions))))
+            return 1
+        info = versions[ver]
+        if neturl:
+            os.makedirs(os.path.join(cwd, "build", ".tpm"), exist_ok=True)
+            tar = os.path.join(cwd, "build", ".tpm", "%s-%s.tar.gz" % (name, ver))
+            _tarball_from_url(neturl, name, ver, tar)
+        else:
+            tar = info["path"]
+        if not os.path.exists(tar):
+            print("tarball missing from the registry: %s" % tar)
+            return 1
+        sha = _sha256_file(tar)
+        if sha != info["sha256"]:
+            print("sha256 MISMATCH for %s@%s: registry=%s tar=%s"
+                  % (name, ver, info["sha256"][:12], sha[:12]))
+            return 1
+        vendor = os.path.join(cwd, "vendor", name)
+        if os.path.exists(vendor):
+            shutil.rmtree(vendor)
+        os.makedirs(vendor, exist_ok=True)
+        try:
+            _safe_extract(tar, vendor)
+        except Exception as e:
+            print("extraction refused: %s" % e)
+            return 1
+        deps[name] = ver
+        save(manifest, package, deps)
+        lock = [p for p in _load_lock() if p.get("name") != name]
+        lock.append({"name": name, "version": ver, "sha256": sha})
+        lock.sort(key=lambda p: p["name"])
+        _save_lock(lock)
+        print("installed %s@%s → vendor/%s/ (sha256 %s…)" % (name, ver, name, sha[:12]))
+        print("added to Tessel.toml + Tessel.lock")
+        return 0
+
+    if cmdt == "serve":
+        # network registry: GET /registry.json and GET /tar/<name>-<ver>.tar.gz
+        port = 18900
+        if "--port" in args:
+            port = int(args[args.index("--port") + 1])
+        regpath = _registry_path()
+        if not os.path.exists(regpath):
+            _seed_registry()
+        from http.server import BaseHTTPRequestHandler, HTTPServer
+
+        class RegHandler(BaseHTTPRequestHandler):
+            def do_GET(self):
+                if self.path == "/registry.json":
+                    data = open(regpath, "rb").read()
+                    self.send_response(200)
+                    self.send_header("Content-Type", "application/json")
+                    self.send_header("Content-Length", str(len(data)))
+                    self.end_headers()
+                    self.wfile.write(data)
+                elif self.path.startswith("/tar/"):
+                    fn = self.path[len("/tar/"):]
+                    store = os.path.join(os.path.dirname(regpath), "store")
+                    fp = os.path.join(store, fn)
+                    if not os.path.exists(fp):
+                        self.send_response(404)
+                        self.end_headers()
+                        return
+                    data = open(fp, "rb").read()
+                    self.send_response(200)
+                    self.send_header("Content-Type", "application/gzip")
+                    self.send_header("Content-Length", str(len(data)))
+                    self.end_headers()
+                    self.wfile.write(data)
+                else:
+                    self.send_response(404)
+                    self.end_headers()
+
+            def log_message(self, fmt, *a):
+                pass
+
+        print("tpm registry served on http://127.0.0.1:%d (registry.json + tar/)" % port)
+        HTTPServer(("127.0.0.1", port), RegHandler).serve_forever()
+        return 0
+
+    if cmdt == "remove":
+        if len(args) < 2:
+            print("usage: tpm remove <pkg>")
+            return 2
+        name = args[1]
+        if name not in deps:
+            print("missing dependency: %s" % name)
+            return 1
+        deps.pop(name)
+        save(manifest, package, deps)
+        lock = [p for p in _load_lock() if p.get("name") != name]
+        _save_lock(lock)
+        vendor = os.path.join(cwd, "vendor", name)
+        if os.path.isdir(vendor):
+            shutil.rmtree(vendor)
+        print("removed: %s (Tessel.toml, Tessel.lock, vendor/)" % name)
+        return 0
+
+    if cmdt == "build":
+        main_src = os.path.join(cwd, "src/main.tes")
+        if not os.path.exists(main_src):
+            print("tpm build: src/main.tes not found (run tpm init first)")
+            return 1
+        return _call([DRIVER, "build", main_src, "-o", os.path.join(cwd, "build/app")])
+
+    if cmdt == "test":
+        tests = [f for f in ("tests/main.tes", "test.tes") if os.path.exists(f)]
+        if not tests:
+            print("tpm test: no tests (tests/main.tes)")
+            return 1
+        return _call([DRIVER, "check", os.path.join(cwd, tests[0])])
+
+    if cmdt == "publish":
+        force = "--force" in args
+        name, version = package.get("name", "my-app"), package.get("version", "0.1.0")
+        src_dir = os.path.join(cwd, "src")
+        if not os.path.isdir(src_dir):
+            print("publish: src/ not found")
+            return 1
+        reg = _load_registry()
+        entry = reg["packages"].setdefault(
+            name, {"desc": package.get("description", ""), "versions": {}})
+        if version in entry["versions"] and not force:
+            print("version already published: %s@%s (use --force to overwrite)" % (name, version))
+            return 1
+        outdir = os.path.join(cwd, "build", ".tpm")
+        os.makedirs(outdir, exist_ok=True)
+        tar = os.path.join(outdir, "%s-%s.tar.gz" % (name, version))
+        with tarfile.open(tar, "w:gz") as tf:
+            tf.add(manifest, arcname="Tessel.toml")
+            tf.add(src_dir, arcname="src")
+        sha = _sha256_file(tar)
+        entry["versions"][version] = {"sha256": sha, "path": tar}
+        if package.get("description"):
+            entry["desc"] = package["description"]
+        regpath = _save_registry(reg)
+        print("published: %s@%s" % (name, version))
+        print("  tar     : %s" % tar)
+        print("  sha256  : %s" % sha)
+        print("  registry: %s" % regpath)
+        return 0
+
+    if cmdt in ("search", "json"):
+        # 4.8.6: `tpm search <q> [--json]`; `tpm json` = alias for search --json
+        if cmdt == "json":
+            args = ["search"] + args[1:] + ["--json"]
+            cmdt = "search"
+        as_json = "--json" in args
+        rest = [a for a in args[1:] if a != "--json"]
+        q = (rest[0] if rest else "").lower()
+        reg = _seed_registry()
+        rows = []
+        for name in sorted(reg["packages"]):
+            entry = reg["packages"][name]
+            desc = entry.get("desc", "")
+            if q and q not in name.lower() and q not in desc.lower():
+                continue
+            for ver in sorted(entry["versions"]):
+                rows.append({"name": name, "version": ver, "desc": desc,
+                             "sha256": entry["versions"][ver]["sha256"]})
+        if as_json:
+            print(_json.dumps({"query": q, "count": len(rows),
+                               "registry": _registry_path(), "packages": rows}, indent=2))
+        else:
+            if not rows:
+                print("no package for %r" % q)
+            for r_ in rows:
+                print("%-16s %-8s %s" % (r_["name"], r_["version"], r_["desc"]))
+        return 0
+
+    if cmdt == "update":
+        lock = _load_lock()
+        if not lock:
+            print("Tessel.lock empty or missing — nothing to check")
+            return 0
+        reg = _load_registry()
+        status = 0
+        for p in lock:
+            name, ver, sha = p.get("name"), p.get("version"), p.get("sha256")
+            entry = reg["packages"].get(name, {}).get("versions", {}).get(ver)
+            vendor = os.path.join(cwd, "vendor", name)
+            if entry is None:
+                print("%s@%s: missing from the registry" % (name, ver))
+                status = 1
+            elif entry["sha256"] != sha:
+                print("%s@%s: lock hash (%s…) ≠ registry (%s…)"
+                      % (name, ver, sha[:12], entry["sha256"][:12]))
+                status = 1
+            elif not os.path.isdir(vendor):
+                print("%s@%s: vendor/%s missing — run tpm add again" % (name, ver, name))
+                status = 1
+            else:
+                print("%s@%s: up to date (sha256 %s… verified)" % (name, ver, sha[:12]))
+        return status
+
+    print("tpm: unknown command", cmdt)
+    return 2
+
+
+def _gpu_schedule_str(tir_path):
+    """first GPU schedule of the tir → compact string, or None"""
+    try:
+        lines = [l.strip() for l in open(tir_path)]
+    except Exception:
+        return None
+    scheds = []
+    cur = None
+    for s in lines:
+        if s.startswith("(schedule "):
+            cur = [s.split()[1].rstrip(")"), []]
+        elif cur is not None:
+            if s.startswith(")"):
+                scheds.append(cur)
+                cur = None
+            else:
+                cur[1].append(s)
+    for name, fields in scheds:
+        if _sched_target(fields) in GPU_TARGETS:
+            pretty = ", ".join(
+                ("%s: %s" % tuple(f.split(None, 1))) if len(f.split(None, 1)) == 2 else f
+                for f in fields)
+            return "%s = GPU { %s }" % (name, pretty)
+    return None
+
+
+def cmd_bench(bin_out, src, tir, argv):
+    """bench N runs (--runs, default 5): mean/min/max/σ + variance %,
+    warns if variance >= 5%; --target=vulkan|cuda|metal: GPU artifact
+    generated + honest measurement on the emulated CPU variant."""
+    runs = 5
+    if "--runs" in argv:
+        i = argv.index("--runs")
+        if i + 1 < len(argv) and argv[i + 1].isdigit():
+            runs = int(argv[i + 1])
+    for a in argv:
+        if a.startswith("--runs=") and a.split("=", 1)[1].isdigit():
+            runs = int(a.split("=", 1)[1])
+    target = None
+    for a in argv:
+        if a.startswith("--target="):
+            t = a.split("=", 1)[1].strip().lower()
+            if t in ("vulkan", "cuda", "metal", "spirv", "gpu"):
+                target = {"gpu": "vulkan", "spirv": "vulkan"}.get(t, t)
+    if target:
+        ext = {"vulkan": "spv", "cuda": "ptx", "metal": "metal"}[target]
+        art = os.path.join(BUILD_DIR, os.path.basename(src)[:-4] + "." + ext)
+        print("[gpu] emitting %s artifact (.%s) ..." % (target, ext))
+        if _call([BACKEND, "gpu", tir, "--target=" + target, "-o", art]):
+            print("bench: GPU emission failed (%s)" % target)
+            return 1
+        print("[gpu] artifact generated: %s" % art)
+        sched = _gpu_schedule_str(tir)
+        if sched:
+            print("[gpu] GPU schedule selected: %s" % sched)
+    times, kname = [], None
+    wall_fallback = False
+    naive_line = None
+    for i in range(runs):
+        try:
+            t0 = time.perf_counter()
+            r = subprocess.run([bin_out, "--bench"], capture_output=True, text=True,
+                               env=ENV, timeout=1200)
+            wall = time.perf_counter() - t0
+        except subprocess.TimeoutExpired:
+            print("bench: --bench binary timeout")
+            return 1
+        m = None
+        for ln in (r.stdout or "").splitlines():
+            mm = re.match(r"(\w[\w ]*?)\s*\[[\d,\s]+\]\s*:\s*([\d.]+)\s*ms", ln.strip())
+            if mm:
+                m = mm
+            if "naive" in ln:
+                naive_line = ln.strip()
+        if not m:
+            if target:
+                # GPU target: the emulated CPU harness does not always emit a
+                # timing line → honest wall-clock measurement
+                wall_fallback = True
+                kname = "gpu_blur"
+                times.append(wall * 1000.0)
+                print("  run %d/%d: wall-clock %.2f ms" % (i + 1, runs, wall * 1000.0))
+                time.sleep(0.1)
+                continue
+            print("bench: unrecognized --bench output")
+            print((r.stdout or "") + (r.stderr or ""))
+            return 1
+        kname = m.group(1).strip()
+        times.append(float(m.group(2)))
+        print("  run %d/%d: %s %s ms" % (i + 1, runs, kname, m.group(2)))
+        time.sleep(0.1)
+    mean = sum(times) / len(times)
+    tmin, tmax = min(times), max(times)
+    std = math.sqrt(sum((t - mean) ** 2 for t in times) / len(times))
+    var = (std / mean * 100.0) if mean else 0.0
+    if target:
+        label = (" (emulated CPU %s, GPU artifact %s generated)"
+                 % ("wall-clock" if wall_fallback else "--bench", target))
+    else:
+        label = ""
+    print("%s: mean %.2f ms, min %.2f, max %.2f, σ %.2f%s"
+          % (kname, mean, tmin, tmax, std, label))
+    print("variance: %.1f%%" % var)
+    if naive_line:
+        print(naive_line)
+    if var >= 5.0:
+        print("[bench] warning: variance >= 5% — unstable measurements")
+    return 0
+
+
+# ---------------------------------------------------------------------------
+# Phase 5 helpers (unchanged)
+# ---------------------------------------------------------------------------
+
+P5_FLAGS = ("--auto", "--auto-search=", "--auto-profile", "--schedule-file=",
+            "--perf-check", "--perf-bench", "--why=", "--json", "--diff")
+
+
+def p5_flags(args):
+    """Phase 5 flags found on the command line (not consumed by the driver)"""
+    out = []
+    i = 0
+    while i < len(args):
+        a = args[i]
+        if a.startswith("--auto-search=") or a.startswith("--why=") or a.startswith("--schedule-file="):
+            out.append(a)
+        elif a in P5_FLAGS:
+            out.append(a)
+        i += 1
+    return out
+
+
+def promise_of(src):
+    """Perf: >= X promise from the .tes (first kernel) → (value, unit)"""
+    with open(src) as f:
+        m = re.search(r"Perf:\s*(?:>=|>=)\s*([\d.]+)\s*(GFLOPS|GB/s|ms)", f.read())
+    if m:
+        return float(m.group(1)), m.group(2)
+    return None, None
+
+
+def measured_gflops(bin_out, kname):
+    """runs the --bench harness and returns (gflops, ms) for the largest size"""
+    r = subprocess.run([bin_out, "--bench"], capture_output=True, text=True, timeout=1200)
+    m = re.search(r"%s\s*\[([\d]+), ([\d]+)\]\s*:\s*([\d.]+) ms" % re.escape(kname), r.stdout)
+    if not m:
+        m = re.search(r"\[([\d]+), ([\d]+)\]\s*:\s*([\d.]+) ms", r.stdout)
+    if not m:
+        return None, None
+    mn, mk, ms = int(m.group(1)), int(m.group(2)), float(m.group(3))
+    if ms <= 0:
+        return None, None
+    kdim = 1024
+    flops = 2.0 * mn * mk * kdim
+    return flops / (ms / 1000.0) / 1e9, ms
+
+
+# ---------------------------------------------------------------------------
+# main
+# ---------------------------------------------------------------------------
+
+def main():
+    if len(sys.argv) >= 2 and sys.argv[1] in ("repl", "lsp", "doc", "test", "tpm", "fmt"):
+        cmd = sys.argv[1]
+        if cmd == "repl":
+            sys.exit(cmd_repl(sys.argv[2:]))
+        if cmd == "lsp":
+            sys.exit(cmd_lsp(sys.argv[2:]))
+        if cmd == "doc":
+            sys.exit(cmd_doc(sys.argv[2:]))
+        if cmd == "test":
+            sys.exit(cmd_test(sys.argv[2:]))
+        if cmd == "tpm":
+            sys.exit(cmd_tpm(sys.argv[2:]))
+        if cmd == "fmt":
+            sys.exit(cmd_fmt(sys.argv[2:]))
+    if len(sys.argv) < 3:
+        print("usage: tesselc build|check|ir|bench|explain|run|schedule|fmt file.tes [-o out] [flags Phase 5]", file=sys.stderr)
+        print("       tesselc repl | lsp | doc | test [--verbose] | tpm <cmd>", file=sys.stderr)
+        sys.exit(2)
+    cmd, src = sys.argv[1], sys.argv[2]
+    out = None
+    if "-o" in sys.argv:
+        out = sys.argv[sys.argv.index("-o") + 1]
+    if cmd == "schedule":
+        sys.exit(cmd_schedule(sys.argv[2:]))
+    if not src.endswith(".tes"):
+        print("error[E-FILE-001]: wrong file extension", file=sys.stderr)
+        print("  --> %s" % src, file=sys.stderr)
+        print("  = expected .tes (Tessel source files use `.tes`)", file=sys.stderr)
+        print("  = found %s (found this extension)" % (os.path.splitext(src)[1] or "(none)"), file=sys.stderr)
+        print("  = hint: rename to `%s`" % (os.path.splitext(src)[0] + ".tes"), file=sys.stderr)
+        sys.exit(1)
+    os.makedirs(BUILD_DIR, exist_ok=True)
+
+    def call(c):
+        return subprocess.run(c, env=ENV).returncode
+
+    base = os.path.basename(src)[:-4]
+    tir = out + ".tir" if cmd == "build" and out else os.path.join(BUILD_DIR, base + ".tir")
+    ll = out + ".ll" if cmd == "build" and out else os.path.join(BUILD_DIR, base + ".ll")
+    bin_out = out or os.path.join(BUILD_DIR, base)
+    for d in (os.path.dirname(tir), os.path.dirname(bin_out)):
+        if d:
+            os.makedirs(d, exist_ok=True)
+    if cmd == "explain":
+        flags = p5_flags(sys.argv)
+        sys.exit(call([FRONTEND, src, "--explain"] + flags))
+    if cmd == "check":
+        sys.exit(call([FRONTEND, src, "--check"]))
+    if cmd == "ir":
+        sys.exit(call([FRONTEND, src, "-o", "-"]))
+    argv2 = ["--wasm" if a == "--target=wasm32-unknown-unknown" else a for a in sys.argv]
+    sys.argv = argv2
+    fe_extra = p5_flags(sys.argv)
+    if call([FRONTEND, src, "-o", tir] + fe_extra):
+        sys.exit(1)
+    if cmd == "ir":
+        sys.exit(0)
+    if cmd == "build":
+        print("[1/3] frontend: parsing %s ........... OK" % base)
+    # Phase 3 GPU : --target=vulkan|spirv|cuda|ptx|metal -> mode `gpu` du
+    # backend (artefact .spv / .ptx / .metal) au lieu du pipeline LLVM natif.
+    # Other targets (no --target, wasm, cross-compile simulated via llc)
+    # follow the usual LLVM pipeline, unchanged.
+    gpu_target = None
+    for a in sys.argv:
+        if a.startswith("--target="):
+            t = a.split("=", 1)[1].strip().lower()
+            if t in ("vulkan", "spirv", "cuda", "ptx", "metal"):
+                gpu_target = {"spirv": "vulkan", "ptx": "cuda"}.get(t, t)
+    if cmd == "build" and gpu_target:
+        ext = {"vulkan": "spv", "cuda": "ptx", "metal": "metal"}[gpu_target]
+        gpu_out = (out + "." + ext) if out else os.path.join(BUILD_DIR, base + "." + ext)
+        print("[2/3] backend:  emitting GPU artifact (%s -> .%s) ..." % (gpu_target, ext))
+        if call([BACKEND, "gpu", tir, "--target=" + gpu_target, "-o", gpu_out]):
+            sys.exit(1)
+        print("\N{HEAVY CHECK MARK} built %s" % gpu_out)
+        sys.exit(0)
+    if call([BACKEND, tir, "-o", ll]):
+        sys.exit(1)
+    if cmd == "build":
+        print("[2/3] backend:  applying schedule CPU ........ OK")
+    if call([LLC, "-O3", "-filetype=obj", ll, "-o", ll + ".o"]):
+        sys.exit(1)
+    if call([CLANG, ll + ".o", "-o", bin_out, "-O3", "-no-pie", "-lm"]):
+        sys.exit(1)
+    if cmd == "build":
+        print("[3/3] llvm:     generating native code ....... OK")
+        print("\N{HEAVY CHECK MARK} built %s" % bin_out)
+
+    # Phase 5: --perf-check / --perf-bench after the build
+    if "--perf-check" in sys.argv or "--perf-bench" in sys.argv:
+        kname = None
+        try:
+            tir_src = open(tir).read()
+            m = re.search(r"\(kernel\s+(\w+)", tir_src)
+            if m:
+                kname = m.group(1)
+        except Exception:
+            pass
+        if not kname:
+            print("perf: kernel not found in the tir", file=sys.stderr)
+            sys.exit(1)
+        pv, unit = promise_of(src)
+        runs = 5 if "--perf-bench" in sys.argv else 1
+        gfs, mss = [], []
+        for _ in range(runs):
+            g, ms_ = measured_gflops(bin_out, kname)
+            if g is None:
+                print("perf: measurement failed (%s)" % kname, file=sys.stderr)
+                sys.exit(1)
+            gfs.append(g)
+            mss.append(ms_)
+            if runs > 1:
+                time.sleep(0.2)
+        gfs.sort()
+        med = gfs[len(gfs) // 2]
+        # calibration: measured / theoretical ratio for future explains
+        theo = None
+        try:
+            r = subprocess.run([FRONTEND, src, "--explain", "--json"],
+                               capture_output=True, text=True, env=ENV, timeout=120)
+            theo = float(_json.loads(r.stdout)[0]["perf"]["gflops_theoretical"])
+        except Exception:
+            theo = None
+        if theo and theo > 0:
+            with open(os.path.join(BUILD_DIR, ".perf-calib.json"), "w") as f:
+                _json.dump({"ratio": med / theo, "backend_gflops": med,
+                            "theoretical_gflops": theo}, f, indent=2)
+        spread = (gfs[-1] - gfs[0]) if len(gfs) > 1 else 0.0
+        if unit == "ms" and pv is not None:
+            med_cmp, prom_str = mss[len(mss) // 2], "%.0f ms" % pv
+            okc = med_cmp <= pv
+            got = "%.0f ms" % med_cmp
+        else:
+            med_cmp, prom_str = med, (">= %.2f GFLOPS" % pv if pv is not None else "no promise")
+            okc = med >= pv if pv is not None else None
+            got = "%.2f GFLOPS" % med
+        sym = "\u2714" if (okc is None or okc) else "\u2718"
+        if runs > 1:
+            print("%s %s: %s \u00b1 %.2f (promise: %s) [%d runs]" % (sym, kname, got, spread, prom_str, runs))
+        else:
+            print("%s %s: %s (promise: %s)" % (sym, kname, got, prom_str))
+        if not (okc is None or okc):
+            if theo and theo > 0:
+                print("  model/backend gap: x%.0f (measured %.2f vs theoretical %.0f) —"
+                      " calibrated in build/.perf-calib.json" % (theo / med, med, theo))
+            sys.exit(1)
+        sys.exit(0)
+
+    if cmd == "bench":
+        sys.exit(cmd_bench(bin_out, src, tir, sys.argv))
+    elif cmd == "run":
+        # compile then run directly
+        sys.exit(call([bin_out] + sys.argv[3:]))
+    elif cmd not in ("build",):
+        print("unknown command:", cmd)
+        sys.exit(2)
+
+
+if __name__ == "__main__":
+    main()

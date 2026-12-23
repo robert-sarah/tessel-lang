@@ -1,0 +1,12 @@
+// E-TRAIT-002: the T: Shape bound is not satisfied for i32
+trait Shape {
+    fn area(&self) -> f32
+}
+
+fn print_area<T: Shape>(shape: borrow T) {
+    println(shape.area().to_string())
+}
+
+fn main() ! {IO} {
+    print_area(42)
+}

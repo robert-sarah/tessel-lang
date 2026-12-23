@@ -1,0 +1,15 @@
+// R3: schedule passed as a runtime value
+kernel matmul(
+    A: borrow Tensor<f32, [M, K]>,
+    B: borrow Tensor<f32, [K, N]>
+) -> owned Tensor<f32, [M, N]>
+where M, K, N : Nat
+{
+    out[i, j] = sum(A[i, k] * B[k, j] for k in 0..K)
+}
+
+fn main() ! {IO} {
+    let s = CPU.default() |> with_vectorize(16)
+    matmul(A, B) with s
+    println("run_with: ok")
+}

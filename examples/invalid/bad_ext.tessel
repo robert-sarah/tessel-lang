@@ -1,0 +1,5 @@
+// E-FILE-001 : extension .tessel non reconnue — le driver n'accepte que .tes.
+// Le contenu est trivialement valide : l'erreur provient uniquement de l'extension.
+fn main() ! {IO} {
+    println("ce fichier a la mauvaise extension")
+}

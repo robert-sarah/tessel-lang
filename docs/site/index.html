@@ -1,0 +1,64 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Home — Tessel</title>
+<style>
+:root{--bg:#0d1117;--fg:#e6edf3;--muted:#8b949e;--acc:#58a6ff;--card:#161b22;--line:#21262d}
+*{box-sizing:border-box}body{margin:0;font-family:system-ui,-apple-system,sans-serif;background:var(--bg);color:var(--fg);line-height:1.6}
+header{padding:clamp(1.5rem,4vw,3rem);border-bottom:1px solid var(--line)}
+header h1{font-size:clamp(1.8rem,6vw,3rem);margin:0 0 .3rem}
+header p{color:var(--muted);max-width:60ch;margin:.2rem 0}
+nav{display:flex;flex-wrap:wrap;gap:.5rem;padding:.8rem clamp(1rem,3vw,2rem);border-bottom:1px solid var(--line);position:sticky;top:0;background:var(--bg)}
+nav a{color:var(--acc);text-decoration:none;padding:.2rem .6rem;border-radius:6px;background:var(--card)}
+main{max-width:900px;margin:0 auto;padding:clamp(1rem,3vw,2rem)}
+h2{font-size:clamp(1.3rem,4vw,1.8rem);border-bottom:1px solid var(--line);padding-bottom:.3rem;margin-top:2rem}
+pre{background:var(--card);border:1px solid var(--line);border-radius:8px;padding:1rem;overflow-x:auto;font-size:.9rem}
+code{font-family:ui-monospace,Menlo,Consolas,monospace}
+.card{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:1rem 1.2rem;margin:1rem 0}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:1rem}
+a{color:var(--acc)}
+.muted{color:var(--muted)}
+table{width:100%;border-collapse:collapse}
+td,th{border:1px solid var(--line);padding:.4rem .6rem;text-align:left}
+.tblwrap{overflow-x:auto}
+footer{border-top:1px solid var(--line);color:var(--muted);text-align:center;padding:1.5rem;margin-top:3rem}
+</style>
+</head>
+<body>
+<header><h1>Tessel</h1><p>Parallel compute is written like a loop. The compiler takes care of the rest — and proves that it's correct.</p></header>
+
+<h2>Why Tessel?</h2>
+<p>Tessel is a compiled parallel-compute DSL: kernels are written like indexed loops, <strong>schedules</strong> decide how they execute, and <strong>shapes are proven at compile time</strong>. One codebase, four targets: CPU x86_64 (LLVM), GPU (SPIR-V, PTX, Metal) and WASM — no runtime, not a single line of C++ in the project.</p>
+<div class="card"><pre><code>kernel matmul(
+    A: borrow Tensor&lt;f32, [M, K]&gt;,
+    B: borrow Tensor&lt;f32, [K, N]&gt;,
+) -&gt; owned Tensor&lt;f32, [M, N]&gt;
+where M, K, N : Nat
+{
+    out[i, j] = sum(A[i, k] * B[k, j] for k in 0..K)
+}
+
+schedule matmul = CPU {
+    tile: (32, 32)  order: row_major
+    vectorize: 8    parallelize: threads
+}</code></pre></div>
+<h2>The superpower</h2>
+<div class="grid">
+<div class="card"><strong>Shape-safe</strong><p class="muted">matmul([3,4],[7,5]) does not compile: E-SHAPE-001 with cause, conflict and hint.</p></div>
+<div class="card"><strong>Fast</strong><p class="muted">matmul 1024×1024: 1.8× faster than naive C at -O3; blur at parity (memory bandwidth).</p></div>
+<div class="card"><strong>Explainable (R1)</strong><p class="muted">tesselc explain shows the reason behind every decision, with rejected alternatives.</p></div>
+<div class="card"><strong>Proven (R2)</strong><p class="muted">Perf: &gt;= 100 GFLOPS in the type: verified at compile time, measured at runtime.</p></div>
+<div class="card"><strong>Composable (R3)</strong><p class="muted">CPU.default() |&gt; with_vectorize(16): schedules are values.</p></div>
+<div class="card"><strong>Automatic (R4)</strong><p class="muted">--auto picks the schedule, with a per-machine cache in build/schedule-cache/.</p></div>
+</div>
+<h2>The language around the kernels</h2>
+<p>Structs, traits (static monomorphization), algebraic effects with handlers (resume/abort), modules, String/Vec/Option/Result, threads made safe by ownership, WASM for pure fns, macros and comptime, the tpm package manager, REPL/LSP/fmt. Everything is documented in the <a href="docs.html">frozen 1.0 spec</a>.</p>
+
+<nav><a href="index.html">Home</a><a href="docs.html">Docs</a><a href="examples.html">Examples</a><a href="download.html">Download</a></nav>
+<main>
+%s
+</main>
+<footer>Tessel 1.0 — frozen spec · matmul 1024² 1.8× vs naive C -O3 · SPIR-V / PTX / MSL / WASM</footer>
+</body></html>

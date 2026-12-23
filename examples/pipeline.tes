@@ -1,0 +1,45 @@
+// Tessel Phase 2 — edge_detect pipeline: checked composition of 3 kernels.
+// grayscale |> blur |> sobel  :  Tensor<u8,[H,W,3]> -> Tensor<f32,[H,W]>
+
+kernel grayscale(
+    img: borrow Tensor<u8, [H, W, 3]>,
+) -> owned Tensor<f32, [H, W]>
+where H, W : Nat
+{
+    out[i, j] = (img[i, j, 0] as f32 + img[i, j, 1] as f32 + img[i, j, 2] as f32) / (3 as f32)
+}
+
+kernel blur_f32(
+    img: borrow Tensor<f32, [H, W]>,
+) -> owned Tensor<f32, [H, W]>
+where H, W : Nat
+{
+    out[i, j] = (img[i-1, j] + img[i+1, j] + img[i, j-1] + img[i, j+1]) / (4 as f32)
+}
+
+kernel sobel(
+    img: borrow Tensor<f32, [H, W]>,
+) -> owned Tensor<f32, [H, W]>
+where H, W : Nat
+{
+    out[i, j] = (img[i-1, j-1] + (2 as f32) * img[i-1, j] + img[i-1, j+1]
+              - (img[i+1, j-1] + (2 as f32) * img[i+1, j] + img[i+1, j+1])) as f32
+}
+
+schedule blur_f32 = CPU {
+    tile: (32, 32)
+    order: row_major
+    vectorize: 8
+    parallelize: threads
+    boundary: clamp
+}
+
+pipeline edge_detect : Tensor<u8, [H, W, 3]> -> Tensor<f32, [H, W]>
+where H, W : Nat
+{
+    grayscale |> blur_f32 |> sobel
+}
+
+fn main() ! {IO, Alloc} {
+    println("pipeline edge_detect : use --test")
+}

@@ -1,0 +1,12 @@
+// E-EFFECT-002: effect operation called but absent from the fn signature
+effect Net {
+    fn get(url: String) -> String
+}
+
+fn fetch(url: String) -> String ! {IO} {
+    Net::get(url)
+}
+
+fn main() ! {IO} {
+    println("jamais atteint")
+}

@@ -1,0 +1,14 @@
+// Phase 4: hygienic macros
+macro assert(cond) {
+    if !cond { panic("assertion failed: " + stringify(cond)) }
+}
+
+macro min(a, b) {
+    if a < b { a } else { b }
+}
+
+fn main() ! {IO} {
+    assert(1 + 1 == 2)
+    let m = min(10, 20)
+    println("min: " + m.to_string())
+}

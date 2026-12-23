@@ -1,0 +1,7 @@
+// E-OWN-004: move during a borrow — s is moved while b borrows it.
+fn main() ! {IO, Alloc} {
+    let s = "hello"
+    let b = &s
+    let t = s
+    println(b.to_string() + " " + t.to_string())
+}

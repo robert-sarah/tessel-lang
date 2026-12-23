@@ -1,0 +1,6 @@
+// E-THREAD-001: spawning an unknown fn
+fn main() ! {IO, Threads, thread} {
+    let h = thread::spawn(|| move_data(1))
+    let r = h.join()
+    println("r: " + r.to_string())
+}

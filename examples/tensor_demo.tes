@@ -1,0 +1,38 @@
+// Tessel — tensor demo: zeros / ones / from_slice (Vec<f32>),
+// the .len() method, no-op .iter() iterator + scalar for-in,
+// and time::instant_now / .elapsed_ms().
+// NB: the tensor:: fns are typed + coded as std (Alloc effect);
+// the `tensor` module is declared here for Phase 4 effect checking.
+effect tensor {
+    fn zeros(n: i32) -> Vec<f32>
+    fn ones(n: i32) -> Vec<f32>
+    fn from_slice(s: String) -> Vec<f32>
+}
+
+fn main() ! {IO, Alloc, tensor} {
+    let z = tensor::zeros(4)
+    let o = tensor::ones(4)
+    let s = tensor::from_slice("1.5,2.5,3.5")
+
+    // lengths via the .len() method of the Vec
+    println(z.len().to_string())
+    println(o.len().to_string())
+    println(s.len().to_string())
+
+    // scalar iteration (f32): proves the for-in over a tensor Vec
+    for x in z {
+        println(x.to_string())
+    }
+    for x in s {
+        println(x.to_string())
+    }
+
+    // .iter() method: identity no-op; the for-in iterates the Vec directly
+    for v in o.iter() {
+        println(v.to_string())
+    }
+
+    // Instant: measuring a duration
+    let t0 = time::instant_now()
+    println(t0.elapsed_ms().to_string())
+}

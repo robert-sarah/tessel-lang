@@ -1,0 +1,16 @@
+// Phase 5: thread::spawn marshals structs + f64 (not just i32 scalars)
+struct Cfg {
+    x: f32,
+    y: f32,
+}
+
+fn work(c: Cfg, k: i32) -> i32 {
+    (c.x * 2.0 + c.y) as i32 + k
+}
+
+fn main() ! {IO, Threads, thread} {
+    let c = Cfg { x: 3.0, y: 4.0 }
+    let h = thread::spawn(|| work(c, 10))
+    let r = h.join()
+    println("r: " + r.to_string())
+}

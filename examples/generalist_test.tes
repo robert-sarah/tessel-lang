@@ -1,0 +1,85 @@
+// examples/generalist_test.tes — REAL version v1.3.1.
+// Generality test: no tensor, no kernel, no schedule.
+// The original requested structs/enum/trait/HashMap/indexable Vec/tuples/
+// String match — ABSENT from the v1.3 grammar (see the report). Adapted:
+// pure fns, Result + `?`, Ok/Err match, for-in + counters, interpolation
+// {x}, fs/app/time. (Inline mod: parsed but codegen bug, top-level fns.)
+fn word_count(line: String) -> i32 ! {Alloc} {
+    let mut n = 0
+    for w in line.split(" ") {
+        n = n + 1
+    }
+    return n
+}
+
+// level encoded at the start of the line: 1=ERROR 2=WARN 3+=INFO/DEBUG
+fn line_level(line: String) -> Result<i32, String> ! {Alloc} {
+    let t = line.trim()
+    return t.parse()
+}
+
+fn analyze_log(content: String) -> Result<i32, String> ! {Alloc} {
+    let mut errors = 0
+    let mut warnings = 0
+    let mut infos = 0
+    let mut words = 0
+    let mut longest = 0
+    let mut lines = 0
+    for line in content.split("\n") {
+        let n = line.len()
+        if n > 0 {
+            lines = lines + 1
+            let wc = word_count(line)
+            words = words + wc
+            if n > longest {
+                longest = n
+            }
+            let k = match line_level(line) {
+                Ok(v) => v,
+                Err(_) => 999999,
+            }
+            if k == 999999 {
+                return Err("line without a level")
+            }
+            if k == 1 {
+                errors = errors + 1
+            }
+            if k == 2 {
+                warnings = warnings + 1
+            }
+            if k > 2 {
+                infos = infos + 1
+            }
+        }
+    }
+    println("lines analyzed: {lines}")
+    println("  ERROR : {errors}")
+    println("  WARN  : {warnings}")
+    println("  INFO+ : {infos}")
+    println("total words       : {words}")
+    println("longest line      : {longest} chars")
+    return Ok(errors)
+}
+
+fn main() ! {IO, FS, Alloc, app, time} {
+    let start = time::unix_ms()
+    let n = app::args_count()
+    if n < 2 {
+        println("Usage: generalist_test <log_file>")
+        app::exit(1)
+    }
+    let path = app::arg(1)
+    let exists = fs::exists(path)
+    if exists == 0 {
+        println("file not found: {path}")
+        app::exit(1)
+    }
+    let content = fs::read(path)
+    match analyze_log(content) {
+        Ok(_) => println("analysis OK"),
+        Err(e) => println("analysis error: {e}"),
+    }
+    let end = time::unix_ms()
+    let elapsed = (end - start)
+    println("time: {elapsed} ms")
+}

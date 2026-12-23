@@ -1,0 +1,18 @@
+// Tessel Phase 1 — matrix multiplication
+// matmul 1024x1024 must beat naive C compiled -O3 (see BENCHMARKS.md)
+
+kernel matmul(
+    A: borrow Tensor<f32, [M, K]>,
+    B: borrow Tensor<f32, [K, N]>,
+) -> owned Tensor<f32, [M, N]>
+where M, K, N: Nat
+{
+    out[i, j] = sum(A[i, k] * B[k, j] for k in 0..K)
+}
+
+schedule matmul = CPU {
+    tile: (32, 32)
+    order: row_major
+    vectorize: 8
+    parallelize: threads
+}

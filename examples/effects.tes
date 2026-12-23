@@ -1,0 +1,19 @@
+// Phase 3: algebraic effects + handlers
+effect Log {
+    fn log(msg: String) -> ()
+}
+
+fn greet(name: String) -> () ! {Log} {
+    Log::log("hello " + name)
+}
+
+fn main() ! {IO} {
+    handle greet("Tessel") with {
+        Log => fn(msg, resume) {
+            println("[LOG] " + msg)
+            resume(())
+        }
+    } in {
+        greet("Tessel")
+    }
+}

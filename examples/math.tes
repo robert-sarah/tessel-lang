@@ -1,0 +1,10 @@
+// Phase 3 module: pub/private, inline mod
+pub fn add(a: i32, b: i32) -> i32 { a + b }
+
+mod internal {
+    pub fn helper() -> i32 { 42 }
+}
+
+pub fn compute() -> i32 {
+    internal::helper()
+}

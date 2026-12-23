@@ -1,0 +1,10 @@
+// Phase 4 : comtime
+comptime fn fib(n: i32) -> i32 {
+    if n < 2 { n } else { fib(n-1) + fib(n-2) }
+}
+
+const FIB_20: i32 = comptime fib(20)
+
+fn main() ! {IO} {
+    println("FIB_20 = " + FIB_20.to_string())
+}

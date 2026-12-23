@@ -1,0 +1,8 @@
+// utility module for bad_module2.tes: `helper` is private (no pub)
+fn helper() -> i32 {
+    42
+}
+
+pub fn open_fn() -> i32 {
+    helper()
+}

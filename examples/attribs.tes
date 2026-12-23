@@ -1,0 +1,22 @@
+// Phase 4 §1.9: #[...] attributes
+#[inline(always)]
+#[deprecated("use add2 instead")]
+#[cfg(target_os = "linux")]
+fn add(a: i32, b: i32) -> i32 {
+    a + b
+}
+
+#[cfg(target_os = "macos")]
+fn add_macos(a: i32, b: i32) -> i32 {
+    a + b + 1
+}
+
+#[test]
+fn add_works() -> i32 {
+    add(2, 3)
+}
+
+fn main() ! {IO} {
+    let r = add(20, 22)
+    println("add: " + r.to_string())
+}

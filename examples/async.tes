@@ -1,0 +1,10 @@
+// Phase 4: async runtime (implemented on the threads runtime)
+fn fetch(url: String) -> i32 ! {Pure} {
+    200
+}
+
+fn main() ! {IO, Threads, thread} {
+    let h = thread::spawn(|| fetch("https://api.tessel.dev/ping"))
+    let code = h.join()
+    println("response: HTTP/1.1 " + code.to_string() + " OK")
+}

@@ -1,0 +1,6 @@
+// E-MOD-001: calling a private fn of an imported module
+import "./modlib.tes" as modlib
+
+fn main() ! {IO} {
+    println(modlib::helper().to_string())
+}

@@ -1,0 +1,21 @@
+// Phase 4 : threads
+use std::thread
+
+fn compute(n: usize) -> usize {
+    let mut s = 0
+    let mut i = 0
+    while i < n {
+        s = s + i
+        i = i + 1
+    }
+    s
+}
+
+fn main() ! {IO, Threads, thread} {
+    let h1 = thread::spawn(|| compute(100))
+    let h2 = thread::spawn(|| compute(200))
+    let r1 = h1.join()?
+    let r2 = h2.join()?
+    println("r1: " + r1.to_string())
+    println("r2: " + r2.to_string())
+}

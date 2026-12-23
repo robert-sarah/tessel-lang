@@ -1,0 +1,22 @@
+// Stdlib v1.2 showcase: strings, math, fs, canvas (headless GUI).
+// The canvas renders in ANSI truecolor (terminal) and exports to HTML/SVG.
+use std::str
+use std::math
+use std::fs
+use std::canvas
+
+fn main() ! {IO, FS, Alloc, str, math, fs, canvas} {
+    println(str::upper("tessel"))
+    println(str::replace("a-b-c", "-", "+"))
+    let p = math::powi(2, 10)
+    println(p.to_string())
+    let cv = canvas::new(16, 6)
+    canvas::fill(cv, 16711680)
+    canvas::line(cv, 0, 0, 15, 5, 65280)
+    canvas::render_ansi(cv)
+    canvas::render_html(cv, "/tmp/tessel_show12.html")
+    let w = canvas::w(cv)
+    println(w.to_string())
+    let e = fs::exists("/tmp/tessel_show12.html")
+    println(e.to_string())
+}

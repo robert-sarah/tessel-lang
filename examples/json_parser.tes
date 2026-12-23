@@ -1,0 +1,36 @@
+// examples/json_parser.tes — REAL version v1.3.1.
+// The originally requested version (struct Value, Result<Value, ParseError>)
+// is not expressible: no user-defined types in v1.3. Adapted:
+// Result<String, String>, fs::read, json::get, `?` and Ok/Err match.
+use std::fs
+use std::json
+use std::str
+
+// extract a field with a typed error (equivalent of parse_json)
+fn get_field(json: String, key: String) -> Result<String, String> ! {Alloc, json} {
+    let v = json::get(json, key)
+    let n = str::len(v)
+    if n == 0 {
+        Err("missing field: {key}")
+    } else {
+        Ok(v)
+    }
+}
+
+fn main() ! {IO, FS, Alloc, json, str} {
+    // the JSON comes from /tmp/tessel_data.json (Tessel literals have
+    // no escaping; the file is prepared outside)
+    let content = fs::read("/tmp/tessel_data.json")
+    let name = get_field(content, "name")?
+    let version = get_field(content, "version")?
+    let lang = get_field(content, "lang")?
+    println("package : {name}")
+    println("version : {version}")
+    println("language: {lang}")
+
+    // missing field → Err propagated by match
+    match get_field(content, "missing") {
+        Ok(v) => println("missing = {v}"),
+        Err(e) => println("expected error: {e}"),
+    }
+}

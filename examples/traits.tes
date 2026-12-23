@@ -1,0 +1,39 @@
+// Phase 3: traits (static dispatch via monomorphization)
+// print_area<T: Shape> is instantiated per call site: print_area__Circle,
+// print_area__Rectangle; shape.area() is resolved to Circle__area /
+// Rectangle__area via method_map.
+trait Shape {
+    fn area(&self) -> f32
+}
+
+struct Circle {
+    radius: f32,
+}
+
+struct Rectangle {
+    width: f32,
+    height: f32,
+}
+
+impl Shape for Circle {
+    fn area(&self) -> f32 {
+        3.14159 * self.radius * self.radius
+    }
+}
+
+impl Shape for Rectangle {
+    fn area(&self) -> f32 {
+        self.width * self.height
+    }
+}
+
+fn print_area<T: Shape>(shape: borrow T) {
+    println("area: " + shape.area().to_string())
+}
+
+fn main() ! {IO} {
+    let c = Circle { radius: 5.0 }
+    let r = Rectangle { width: 3.0, height: 4.0 }
+    print_area(&c)
+    print_area(&r)
+}

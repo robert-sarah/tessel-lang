@@ -1,0 +1,16 @@
+// Phase 4/5: WASM target — pure fns exported (i32, f64, f32)
+fn fib(n: i32) -> i32 ! {Wasm} {
+    if n < 2 { n } else { fib(n - 1) + fib(n - 2) }
+}
+
+fn moyenne(a: f64, b: f64) -> f64 ! {Wasm} {
+    (a + b) / 2.0
+}
+
+fn hypotenuse(x: f32, y: f32) -> f32 ! {Wasm} {
+    x * x + y * y
+}
+
+fn main() ! {IO} {
+    println("native fib(10) = " + fib(10).to_string())
+}

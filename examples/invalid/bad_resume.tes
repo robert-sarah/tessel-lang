@@ -1,0 +1,5 @@
+// E-EFFECT-004: resume used outside an effect handler
+fn main() ! {IO} {
+    resume()
+    println("jamais atteint")
+}

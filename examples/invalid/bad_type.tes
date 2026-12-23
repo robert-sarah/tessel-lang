@@ -1,0 +1,10 @@
+// E-TYPE-001: arithmetic between f32 and bool
+// Booleans are not allowed in arithmetic (see lib/types.ml).
+kernel bad_type(
+    x: borrow Tensor<f32, [N]>,
+    flag: bool,
+) -> owned Tensor<f32, [N]>
+where N : Nat
+{
+    out[i] = x[i] + flag
+}

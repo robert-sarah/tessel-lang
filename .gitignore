@@ -1,0 +1,27 @@
+# Build artifacts
+build/
+backend/target/
+frontend/_build/
+*.ll
+*.o
+*.bc
+*.wasm
+*.spv
+*.ptx
+*.metal
+!tests/**/*.wasm
+
+# Toolchains and caches
+.toolchain/
+.cargo/
+__pycache__/
+*.pyc
+
+# Archives and logs
+*.tar.gz
+*.log
+
+# Editor / OS
+.vscode/
+.idea/
+.DS_Store

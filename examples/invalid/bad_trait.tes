@@ -1,0 +1,17 @@
+// E-TRAIT-001 : impl incomplet (aire manquante)
+trait Shape {
+    fn area(&self) -> f32
+}
+
+struct Circle {
+    radius: f32,
+}
+
+impl Shape for Circle {
+    fn perimeter(&self) -> f32 { 0.0 }
+}
+
+fn main() ! {IO} {
+    let c = Circle { radius: 1.0 }
+    println(c.area().to_string())
+}

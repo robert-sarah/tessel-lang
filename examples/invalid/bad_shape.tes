@@ -1,0 +1,10 @@
+// E-SHAPE-001: matmul with incompatible dimensions
+// A:[3,4] x B:[7,5] — the inner dimension K is 4 for A but 7 for B.
+// Expected result [3,5]; shape inference reports the conflict on K.
+kernel matmul(
+    A: borrow Tensor<f32, [3, 4]>,
+    B: borrow Tensor<f32, [7, 5]>,
+) -> owned Tensor<f32, [3, 5]>
+{
+    out[i, j] = sum(A[i, k] * B[k, j] for k in 0..7)
+}

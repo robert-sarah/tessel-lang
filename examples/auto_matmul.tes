@@ -1,0 +1,9 @@
+// Phase 5 R4: no schedule — the compiler picks one by itself
+kernel matmul(
+    A: borrow Tensor<f32, [M, K]>,
+    B: borrow Tensor<f32, [K, N]>
+) -> owned Tensor<f32, [M, N]>
+where M, K, N : Nat
+{
+    out[i, j] = sum(A[i, k] * B[k, j] for k in 0..K)
+}

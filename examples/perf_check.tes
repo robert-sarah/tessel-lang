@@ -1,0 +1,16 @@
+// Phase 5 R2: performance promise in the type
+kernel matmul(
+    A: borrow Tensor<f32, [M, K]>,
+    B: borrow Tensor<f32, [K, N]>
+) -> owned Tensor<f32, [M, N]>
+where M, K, N : Nat
+  Perf: ≥ 0.3 GFLOPS (CPU, x86_64, AVX2)
+{
+    out[i, j] = sum(A[i, k] * B[k, j] for k in 0..K)
+}
+
+schedule matmul = CPU {
+    tile: (64, 64)
+    vectorize: 16
+    parallelize: threads
+}

@@ -1,0 +1,13 @@
+// Phase 4: minimal unsafe
+unsafe fn deref_raw(v: i32) -> i32 {
+    // SAFETY: valid value, full integer control retained
+    v
+}
+
+fn main() ! {IO} {
+    let x = 42
+    unsafe {
+        let y = deref_raw(x)
+        println(y.to_string())
+    }
+}

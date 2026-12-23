@@ -1,0 +1,6 @@
+// E-UNSAFE-001 : bloc unsafe vide
+fn main() ! {IO} {
+    unsafe {
+    }
+    println("never")
+}

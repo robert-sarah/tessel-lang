@@ -1,0 +1,10 @@
+// E-ATTR-001: unknown attribute
+#[vecturbo]
+fn fast_add(a: i32, b: i32) -> i32 {
+    a + b
+}
+
+fn main() ! {IO} {
+    let r = fast_add(2, 3)
+    println("r: " + r.to_string())
+}

@@ -1,0 +1,20 @@
+// E-OWN-001: use after move — `x` is moved into take(x) then reused
+// in scale(x); a moved owned tensor can no longer be passed.
+kernel take(x: owned Tensor<f32, [N]>) -> owned Tensor<f32, [N]>
+where N : Nat
+{
+    out[i] = x[i]
+}
+
+kernel scale(x: borrow Tensor<f32, [N]>) -> owned Tensor<f32, [N]>
+where N : Nat
+{
+    out[i] = x[i] * 2.0
+}
+
+kernel bad_own(x: owned Tensor<f32, [N]>) -> owned Tensor<f32, [N]>
+where N : Nat
+{
+    let y = take(x)
+    out[i] = scale(x)
+}

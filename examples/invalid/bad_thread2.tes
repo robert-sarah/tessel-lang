@@ -1,0 +1,13 @@
+// E-THREAD-002: double join on the same handle
+use std::thread
+
+fn work(n: i32) -> i32 {
+    n * 2
+}
+
+fn main() ! {IO, Threads, thread} {
+    let h = thread::spawn(|| work(21))
+    let r1 = h.join()?
+    let r2 = h.join()?
+    println("r1: " + r1.to_string())
+}

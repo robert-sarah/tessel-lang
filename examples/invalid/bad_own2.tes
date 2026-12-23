@@ -1,0 +1,10 @@
+// E-OWN-005: double mutable borrow in the same call
+fn f(a: borrow i32, b: borrow i32) -> i32 {
+    a + b
+}
+
+fn main() ! {IO} {
+    let mut x = 1
+    let r = f(&mut x, &mut x)
+    println("r: " + r.to_string())
+}

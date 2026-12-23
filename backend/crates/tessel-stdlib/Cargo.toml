@@ -1,0 +1,7 @@
+[package]
+name = "tessel-stdlib"
+version.workspace = true
+edition.workspace = true
+description = "Tessel minimal stdlib Phase 2: io, fs, string, vec, option, result, math, time, tensor"
+
+[dependencies]

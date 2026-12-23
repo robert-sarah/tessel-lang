@@ -1,0 +1,13 @@
+[package]
+name = "tessel-cli"
+version.workspace = true
+edition.workspace = true
+description = "Tessel CLI backend: file.tir -o file.ll (CPU), --wasm and GPU mode (Phase 3)"
+
+[dependencies]
+tessel-codegen = { path = "../tessel-codegen" }
+tessel-ir = { path = "../tessel-ir" }
+tessel-schedule = { path = "../tessel-schedule" }
+
+[dev-dependencies]
+criterion = "0.5"

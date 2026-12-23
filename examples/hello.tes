@@ -1,0 +1,4 @@
+// Programme minimal valide — "hello tessel" (bonus Phase 1)
+fn main() ! {IO} {
+    println("hello tessel")
+}

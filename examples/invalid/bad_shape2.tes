@@ -1,0 +1,8 @@
+// E-SHAPE-003: incompatible broadcasting between explicit shapes
+kernel bad_bcast(
+    a: borrow Tensor<f32, [2, 3]>,
+    b: borrow Tensor<f32, [4, 5]>
+) -> owned Tensor<f32, [4, 5]>
+{
+    out[i, j] = a[0, 0] + b[0, 0]
+}

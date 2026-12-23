@@ -1,0 +1,18 @@
+// E-GPU-001 : schedule GPU sans boundary
+kernel blur(
+    img: borrow Tensor<f32, [H, W, 3]>,
+) -> owned Tensor<f32, [H, W, 3]>
+where H, W : Nat
+{
+    out[i, j, c] = img[i-1,j,c]
+}
+
+schedule blur = GPU {
+    tile: (32, 32)
+    shared: true
+    target: vulkan
+}
+
+fn main() ! {IO} {
+    println("x")
+}

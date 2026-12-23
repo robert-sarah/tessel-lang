@@ -1,0 +1,21 @@
+// Phase 5 R3: composable schedules (first-class values)
+kernel matmul(
+    A: borrow Tensor<f32, [M, K]>,
+    B: borrow Tensor<f32, [K, N]>
+) -> owned Tensor<f32, [M, N]>
+where M, K, N : Nat
+{
+    out[i, j] = sum(A[i, k] * B[k, j] for k in 0..K)
+}
+
+fn run_with_cpu() ! {IO} {
+    let s = CPU { vectorize: 8 }
+    let fast = s |> with_vectorize(16)
+    handle matmul(A, B) with fast in {
+        println("matmul launched with the schedule composed on the fly")
+    }
+}
+
+fn main() ! {IO} {
+    run_with_cpu()
+}

@@ -1,0 +1,17 @@
+// Real coroutines (v1.2.0): `await f(x)` is compiled to the ucontext
+// runtime — spawns on a 64 KB stack + direct resumption of the caller.
+// The task runs in its own context (swapcontext); main stays
+// blocked until the coroutine finishes (tessel_async_spawn_await).
+fn work(n: i32) -> unit ! {IO} {
+    println("coroutine: n = " + n.to_string())
+}
+
+async fn run() ! {IO} {
+    // real lowering: Async::spawn_await(work, 7) + swapcontext
+    await work(7)
+    println("resumed after await")
+}
+
+fn main() ! {IO} {
+    run()
+}

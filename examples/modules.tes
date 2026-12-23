@@ -1,0 +1,8 @@
+// Phase 3 : modules + imports + use
+import "./math.tes" as math
+use math::add
+
+fn main() ! {IO} {
+    println(add(1, 2).to_string())
+    println(math::compute().to_string())
+}

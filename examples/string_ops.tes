@@ -1,0 +1,9 @@
+// Tessel Phase 2 — String, Vec<String>, for-in, println.
+fn main() ! {IO, Alloc} {
+    let s = "hello world"
+    println(s.to_uppercase())
+    let parts = s.split(" ")
+    for p in parts {
+        println(p)
+    }
+}

@@ -1,0 +1,62 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Examples — Tessel</title>
+<style>
+:root{--bg:#0d1117;--fg:#e6edf3;--muted:#8b949e;--acc:#58a6ff;--card:#161b22;--line:#21262d}
+*{box-sizing:border-box}body{margin:0;font-family:system-ui,-apple-system,sans-serif;background:var(--bg);color:var(--fg);line-height:1.6}
+header{padding:clamp(1.5rem,4vw,3rem);border-bottom:1px solid var(--line)}
+header h1{font-size:clamp(1.8rem,6vw,3rem);margin:0 0 .3rem}
+header p{color:var(--muted);max-width:60ch;margin:.2rem 0}
+nav{display:flex;flex-wrap:wrap;gap:.5rem;padding:.8rem clamp(1rem,3vw,2rem);border-bottom:1px solid var(--line);position:sticky;top:0;background:var(--bg)}
+nav a{color:var(--acc);text-decoration:none;padding:.2rem .6rem;border-radius:6px;background:var(--card)}
+main{max-width:900px;margin:0 auto;padding:clamp(1rem,3vw,2rem)}
+h2{font-size:clamp(1.3rem,4vw,1.8rem);border-bottom:1px solid var(--line);padding-bottom:.3rem;margin-top:2rem}
+pre{background:var(--card);border:1px solid var(--line);border-radius:8px;padding:1rem;overflow-x:auto;font-size:.9rem}
+code{font-family:ui-monospace,Menlo,Consolas,monospace}
+.card{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:1rem 1.2rem;margin:1rem 0}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:1rem}
+a{color:var(--acc)}
+.muted{color:var(--muted)}
+table{width:100%;border-collapse:collapse}
+td,th{border:1px solid var(--line);padding:.4rem .6rem;text-align:left}
+.tblwrap{overflow-x:auto}
+footer{border-top:1px solid var(--line);color:var(--muted);text-align:center;padding:1.5rem;margin-top:3rem}
+</style>
+</head>
+<body>
+<header><h1>Tessel</h1><p>Parallel compute is written like a loop. The compiler takes care of the rest — and proves that it's correct.</p></header>
+
+<h2>Repository examples (all compile)</h2>
+<div class="tblwrap"><table>
+<tr><th>File</th><th>Demonstrates</th><th>Test</th></tr>
+<tr><td>examples/matmul.tes</td><td>kernel + full CPU schedule</td><td>./build/matmul --test / --bench</td></tr>
+<tr><td>examples/blur.tes</td><td>u8 stencil + boundary clamp</td><td>./build/blur --test</td></tr>
+<tr><td>examples/pipeline.tes</td><td>grayscale |&gt; blur_f32 |&gt; sobel</td><td>./build/pipeline --test</td></tr>
+<tr><td>examples/string_ops.tes</td><td>String, Vec, for in</td><td>tesselc run</td></tr>
+<tr><td>examples/result_demo.tes</td><td>Result + exhaustive match</td><td>tesselc run</td></tr>
+<tr><td>examples/effects.tes</td><td>Log effect + handler</td><td>./build/effects → [LOG] hello Tessel</td></tr>
+<tr><td>examples/retry.tes</td><td>resume/abort</td><td>retry 1 / giving up / error: timeout</td></tr>
+<tr><td>examples/traits.tes</td><td>trait + monomorphization</td><td>area: 78.5 / area: 12.0</td></tr>
+<tr><td>examples/modules.tes</td><td>mod, pub, import, use</td><td>3 / 42</td></tr>
+<tr><td>examples/threads.tes</td><td>thread::spawn + join</td><td>r1: 4950 / r2: 19900</td></tr>
+<tr><td>examples/async.tes</td><td>emulated async (threads)</td><td>response: HTTP/1.1 200 OK</td></tr>
+<tr><td>examples/macros.tes</td><td>assert/min macros</td><td>min: 10</td></tr>
+<tr><td>examples/comptime.tes</td><td>comptime fib</td><td>FIB_20 = 6765</td></tr>
+<tr><td>examples/wasm.tes</td><td>WASM target</td><td>node build/test_wasm.js</td></tr>
+<tr><td>examples/gpu_blur.tes</td><td>GPU vulkan schedule</td><td>bash docs/demo-gpu.sh</td></tr>
+<tr><td>examples/compose.tes</td><td>composable schedules R3</td><td>./build/compose</td></tr>
+<tr><td>examples/perf_matmul.tes</td><td>Perf: &gt;= X in the type</td><td>tesselc build --perf-check</td></tr>
+<tr><td>examples/auto_matmul.tes</td><td>auto-scheduling R4</td><td>tesselc build --auto</td></tr>
+</table></div>
+<h2>Invalid programs (executable specifications)</h2>
+<p>Every error code has its program: <code>examples/invalid/bad_shape.tes</code> (E-SHAPE-001), <code>bad_type</code>, <code>bad_effect</code>, <code>bad_own</code>, <code>bad_sched</code>, <code>bad_match</code>, <code>bad_pipeline_shape</code>, <code>bad_thread</code>, <code>bad_async</code>, <code>bad_macro</code>, <code>bad_comptime</code>, <code>bad_unsafe</code>, <code>bad_wasm</code>, <code>bad_gpu_boundary</code>, <code>bad_gpu_memory</code>, <code>bad_perf</code>… Try: <code>tesselc check examples/invalid/bad_shape.tes</code>.</p>
+
+<nav><a href="index.html">Home</a><a href="docs.html">Docs</a><a href="examples.html">Examples</a><a href="download.html">Download</a></nav>
+<main>
+%s
+</main>
+<footer>Tessel 1.0 — frozen spec · matmul 1024² 1.8× vs naive C -O3 · SPIR-V / PTX / MSL / WASM</footer>
+</body></html>

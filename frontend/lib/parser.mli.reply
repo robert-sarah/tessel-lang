@@ -1,0 +1,254 @@
+type token =
+    ZERO_PAD
+  | WITH
+  | WHILE
+  | WHERE
+  | VECTORIZE
+  | VEC
+  | USIZE
+  | USE
+  | UNSAFE
+  | UNREACHABLE
+  | U8
+  | U32
+  | TYPE_
+  | TRUE
+  | TRAIT
+  | TODO
+  | TILES
+  | TILE
+  | TILDE
+  | THREADS
+  | TENSOR
+  | TARGET
+  | SUM
+  | STRUCT
+  | STRING_T
+  | STRINGIFY_PAREN
+  | STRING of string
+  | STARSTAR
+  | STAR
+  | SPIRV
+  | SOME
+  | SLASH
+  | SHR
+  | SHL
+  | SHARED
+  | SEMI
+  | SELF
+  | SCHEDULE
+  | RPAREN
+  | ROW_MAJOR
+  | RETURN
+  | RESUME
+  | RESULT
+  | RBRACKET
+  | RBRACE
+  | QUESTION
+  | PUB
+  | PLUS
+  | PIPE_GT
+  | PIPELINE
+  | PERF
+  | PERCENT
+  | PARALLELIZE
+  | PANIC
+  | OWNED
+  | OUT
+  | OROR
+  | ORDER
+  | OPTION
+  | OK
+  | NONE_KW
+  | NONE_
+  | NEQ
+  | NAT
+  | MUT
+  | MS_T
+  | MOD_
+  | MINUS
+  | METAL
+  | MATCH
+  | MAIN
+  | MACRO
+  | LT
+  | LPAREN
+  | LOOP
+  | LET
+  | LE
+  | LBRACKET
+  | LBRACE
+  | KERNEL
+  | INT of int
+  | IN
+  | IMPORT
+  | IMPL
+  | IF
+  | IDENT of string
+  | I32
+  | HASH
+  | HANDLE
+  | GT
+  | GPU
+  | GFLOPS_T
+  | GE
+  | GBPS
+  | FOR
+  | FN
+  | FLOAT of float
+  | FATARROW
+  | FALSE
+  | FALLBACK_
+  | FAIL_
+  | F64
+  | F32
+  | ERR
+  | EQ
+  | EOF
+  | ENUM
+  | ELSE
+  | EFF_TIMEOUT
+  | EFF_RANDOM
+  | EFF_PURE
+  | EFF_PANIC
+  | EFF_IO
+  | EFF_FS
+  | EFF_ALLOC
+  | EFFECT
+  | DOTDOT
+  | DOT
+  | CPU
+  | CONTINUE
+  | CONST_
+  | COMPTIME
+  | COMPOSE
+  | COMMA
+  | COLUMN_MAJOR
+  | COLONCOLON
+  | COLON
+  | CLAMP
+  | CHAR_T
+  | CHAR of char
+  | CARET
+  | BREAK
+  | BOUNDARY
+  | BORROW
+  | BOOL
+  | BAR
+  | BANG
+  | AWAIT
+  | ATTR of string
+  | AS_
+  | ASYNC
+  | ASSIGN
+  | AS
+  | ARROW
+  | ANDAND
+  | AMP
+  | ABORT_
+val use_item_of : string -> Ast.loc -> Ast.item
+val named_generic : string -> Ast.t list -> Ast.t
+val loc : Lexing.position -> Lexing.position -> Ast.loc
+val menhir_begin_marker : int
+val xv_where_opt : Ast.enum_variant list
+val xv_where_groups : Ast.enum_variant list
+val xv_use_decl : Ast.item
+val xv_type_alias : Ast.type_alias
+val xv_ty_list : Ast.t list
+val xv_ty : Ast.t
+val xv_trait_methods : Ast.trait_method list
+val xv_trait_method : Ast.trait_method
+val xv_trait_def : Ast.trait_decl
+val xv_tile_val : Ast.tile_val
+val xv_tile_decl : Ast.tile_decl
+val xv_struct_inits : (string * Ast.expr) list
+val xv_struct_init : string * Ast.expr
+val xv_struct_fields : Ast.struct_field list
+val xv_struct_field : Ast.struct_field
+val xv_struct_def : Ast.struct_decl
+val xv_stmts : Ast.stmt list
+val xv_stmt : Ast.stmt
+val xv_separated_nonempty_list_PIPE_GT_IDENT_ : string list
+val xv_separated_nonempty_list_COMMA_perf_tid_ : string list
+val xv_separated_nonempty_list_COMMA_idx_ : Ast.idx list
+val xv_separated_nonempty_list_COMMA_expr_ : Ast.expr list
+val xv_separated_nonempty_list_COMMA_dim_ : Ast.dim list
+val xv_separated_nonempty_list_COMMA_IDENT_ : Ast.enum_variant list
+val xv_separated_list_COMMA_expr_ : Ast.expr list
+val xv_separated_list_COMMA_dim_ : Ast.dim list
+val xv_separated_list_COMMA_IDENT_ : Ast.enum_variant list
+val xv_schedule_def : Ast.schedule
+val xv_sched_target : string
+val xv_sched_pipe : Ast.expr
+val xv_sched_lit_fields : (string * Ast.expr) list
+val xv_sched_lit_field : string * Ast.expr
+val xv_sched_lit : Ast.expr
+val xv_sched_fields : Ast.sched_field list
+val xv_sched_field : Ast.sched_field
+val xv_scalar_ty : Ast.scalar
+val xv_ret_ty : Ast.t
+val xv_ret_opt : Ast.t option
+val xv_program : Ast.program
+val xv_primary : Ast.expr
+val xv_postfix : Ast.expr
+val xv_pipeline_def : Ast.pipeline
+val xv_perf_unit : string
+val xv_perf_tid : string
+val xv_perf_targets : string list
+val xv_perf_opt : Ast.perf_promise list
+val xv_perf_num : float
+val xv_perf_clauses : Ast.perf_promise list
+val xv_perf_clause : Ast.perf_promise
+val xv_pattern : Ast.pattern
+val xv_param_list_nc : (string * Ast.t * Ast.loc) list
+val xv_param_list : (string * Ast.t * Ast.loc) list
+val xv_param : string * Ast.t * Ast.loc
+val xv_parallel_val : bool
+val xv_owner : (Ast.t -> Ast.t) option
+val xv_order_val : Ast.order
+val xv_option_SEMI_ : unit option
+val xv_option_COMMA_ : unit option
+val xv_mod_items : Ast.item list
+val xv_mod_item : Ast.item
+val xv_mod_def : Ast.mod_decl
+val xv_match_arms : (Ast.pattern * Ast.expr * Ast.loc) list
+val xv_match_arm : Ast.pattern * Ast.expr * Ast.loc
+val xv_loption_separated_nonempty_list_COMMA_expr__ : Ast.expr list
+val xv_loption_separated_nonempty_list_COMMA_dim__ : Ast.dim list
+val xv_loption_separated_nonempty_list_COMMA_IDENT__ : Ast.enum_variant list
+val xv_list_item_ : Ast.item list
+val xv_kernel_def : Ast.kernel
+val xv_item : Ast.item
+val xv_impl_def : Ast.impl_decl
+val xv_idx_list : Ast.idx list
+val xv_idx : Ast.idx
+val xv_ident_suffix : Ast.expr list option
+val xv_ident_list : Ast.enum_variant list
+val xv_handle_arms : (string * Ast.enum_variant list * Ast.stmt list) list
+val xv_handle_arm : string * Ast.enum_variant list * Ast.stmt list
+val xv_generic_params : (string * string list) list
+val xv_generic_param : string * string list
+val xv_fn_suffix : Ast.eff list * Ast.t option
+val xv_fn_def : Ast.fn
+val xv_expr : Ast.expr
+val xv_enum_def : Ast.enum_decl
+val xv_effects_opt : Ast.eff list
+val xv_effect_ops : Ast.effect_op list
+val xv_effect_op : Ast.effect_op
+val xv_effect_names : Ast.eff list
+val xv_effect_def : Ast.effect_decl
+val xv_eff_name : Ast.eff
+val xv_dim : Ast.dim
+val xv_cpu_gpu_sched : Ast.expr
+val xv_const_decl : Ast.const_decl
+val xv_cast : Ast.expr
+val xv_call_name : string
+val xv_bounds : string list
+val xv_boundary_val : Ast.boundary
+val xv_block : Ast.stmt list
+val xv_attrs : Ast.attr list
+val xv_attr_args : Ast.attr_arg list
+val xv_attr_arg : Ast.attr_arg
+val xv_attr : Ast.attr
+val xv_arg_list : Ast.expr list
+val menhir_end_marker : int

@@ -1,0 +1,9 @@
+// E-MOD-001: visibility violated — calling a private fn of an imported module
+// (the E-IMPORT-001 variant lives in bad_import.tes: import not found)
+import "./privlib.tes" as lib
+
+fn main() ! {IO} {
+    let ok = lib::open_fn()
+    let bad = lib::secret()
+    println((ok + bad).to_string())
+}

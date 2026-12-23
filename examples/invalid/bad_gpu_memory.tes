@@ -1,0 +1,19 @@
+// E-GPU-002 : shared memory trop grande (tuile 256x256 f32 = 256 Ko > 48 Ko)
+kernel blur(
+    img: borrow Tensor<f32, [H, W, 3]>,
+) -> owned Tensor<f32, [H, W, 3]>
+where H, W : Nat
+{
+    out[i, j, c] = img[i-1,j,c]
+}
+
+schedule blur = GPU {
+    tile: (256, 256)
+    shared: true
+    target: vulkan
+    boundary: clamp
+}
+
+fn main() ! {IO} {
+    println("x")
+}

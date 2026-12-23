@@ -1,0 +1,8 @@
+// E-SHAPE-004 : rang de tensor > limite (6D)
+kernel seven_d(
+    t: borrow Tensor<f32, [A, B, C, D, E, F, G]>
+) -> owned Tensor<f32, [A, B, C, D, E, F, G]>
+where A, B, C, D, E, F, G : Nat
+{
+    out[a, b, c, d, e, f, g] = t[a, b, c, d, e, f, g]
+}

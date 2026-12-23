@@ -1,0 +1,6 @@
+// E-TYPE-003 : conversion invalide — un String ne devient pas un Tensor.
+fn main() ! {IO, Alloc} {
+    let s = "image"
+    let t = s as Tensor<u8, [H, W, 3]>
+    println("{t}")
+}
