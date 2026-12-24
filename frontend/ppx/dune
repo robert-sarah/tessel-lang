@@ -1,4 +1,0 @@
-(library
- (name tessel_ppx)
- (libraries ppxlib sedlex.ppx)
- (kind ppx_rewriter))

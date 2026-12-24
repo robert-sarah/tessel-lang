@@ -1,7 +1,7 @@
 (library
  (name tesselc)
  (libraries sedlex menhirLib)
- (preprocess (pps tessel_ppx)))
+ (preprocess (pps sedlex.ppx)))
 
 ; Menhir parser : the back-end code requires type inference (the .mly
 ; has no %type for all non-terminals), which triggered the
